@@ -756,6 +756,68 @@ func (a *App) GenerateVideo(prompt string, taskID int64, aspectRatio string, vid
 	}, nil
 }
 
+// GenerateCharacterVideo tạo video với nhiều nhân vật (Video + Ingredients mode).
+// imagePaths: danh sách đường dẫn ảnh nhân vật, charNames: tên tương ứng
+func (a *App) GenerateCharacterVideo(prompt string, taskID int64, aspectRatio string, videoCount string, model string, imagePaths []string, charNames []string) (map[string]interface{}, error) {
+	if !a.browser.IsConnected() {
+		if err := a.browser.Launch(); err != nil {
+			return nil, fmt.Errorf("không mở được Chrome: %v", err)
+		}
+	}
+	b := a.browser.GetBrowser()
+	if b == nil {
+		return nil, fmt.Errorf("Chrome chưa mở")
+	}
+
+	outputPath, _ := a.db.GetSetting("output_path")
+	if outputPath == "" {
+		outputPath = "output"
+	}
+
+	fg := generator.NewFlowGenerator(b, outputPath, func(level, msg string) {
+		a.db.AddLog(&taskID, level, msg)
+		runtime.EventsEmit(a.ctx, "log:update", map[string]interface{}{
+			"taskId": taskID, "level": level, "message": msg,
+		})
+	})
+
+	if aspectRatio == "" {
+		aspectRatio = "16:9"
+	}
+	if videoCount == "" {
+		videoCount = "x1"
+	}
+	if model == "" {
+		model = "veo-3.1-fast"
+	}
+	config := generator.FlowConfig{
+		MediaType:   "video",
+		AspectRatio: aspectRatio,
+		VideoCount:  videoCount,
+		Model:       model,
+		SubTab:      "ingredients",
+	}
+
+	// Gọi GenerateVideo với config Ingredients + upload nhiều ảnh
+	result, err := fg.GenerateWithCharacters(prompt, config, taskID, imagePaths, charNames)
+	if err != nil {
+		a.db.UpdateTaskStatus(taskID, "error")
+		runtime.EventsEmit(a.ctx, "task:update", map[string]interface{}{"taskId": taskID, "status": "error"})
+		return nil, err
+	}
+
+	for _, fp := range result.FilePaths {
+		a.db.CreateOutput(taskID, fp, "video", "")
+	}
+	a.db.UpdateTaskStatus(taskID, "success")
+	runtime.EventsEmit(a.ctx, "task:update", map[string]interface{}{"taskId": taskID, "status": "success"})
+
+	return map[string]interface{}{
+		"videos": len(result.FilePaths),
+		"paths":  result.FilePaths,
+	}, nil
+}
+
 // GenerateImage tạo ảnh từ prompt bằng Google Flow (mode Image).
 func (a *App) GenerateImage(prompt string, taskID int64, aspectRatio string, imageCount string, model string, refImagePath string) (map[string]interface{}, error) {
 	if !a.browser.IsConnected() {

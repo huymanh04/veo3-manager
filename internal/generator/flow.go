@@ -955,3 +955,370 @@ func trunc(s string, max int) string {
 	}
 	return s[:max] + "..."
 }
+
+// GenerateWithCharacters tạo video với nhiều nhân vật (Ingredients mode).
+// Upload từng ảnh nhân vật → click add_2 → chọn ảnh → nhập prompt → Create
+func (fg *FlowGenerator) GenerateWithCharacters(prompt string, config FlowConfig, taskID int64, imagePaths []string, charNames []string) (*FlowResult, error) {
+	fg.log("Mở trang Flow...")
+	page, err := browser.NewStealthPage(fg.browser, "https://labs.google/fx/tools/flow")
+	if err != nil {
+		return nil, fmt.Errorf("không mở được Flow: %w", err)
+	}
+	time.Sleep(4 * time.Second)
+	rod.Try(func() { page.MustWaitStable() })
+
+	info, _ := page.Info()
+	if info != nil && strings.Contains(info.URL, "accounts.google.com") {
+		page.MustClose()
+		return nil, fmt.Errorf("chưa đăng nhập Google")
+	}
+
+	// Tạo dự án mới
+	fg.log("Tạo dự án mới...")
+	page.MustEval(`() => {
+		const btns = Array.from(document.querySelectorAll('button'));
+		for (const b of btns) {
+			const r = b.getBoundingClientRect();
+			if (r.width > 100 && r.height > 80 && r.y > 500 && r.y < 750 && b.textContent.includes('add_2')) {
+				b.click(); return;
+			}
+		}
+		for (const b of btns) {
+			const r = b.getBoundingClientRect();
+			if (r.width > 80 && r.height > 30 && r.y > 600 && r.y < 750) { b.click(); return; }
+		}
+	}`)
+	time.Sleep(6 * time.Second)
+	rod.Try(func() { page.MustWaitStable() })
+
+	// Tìm ô prompt
+	fg.log("Tìm ô prompt...")
+	var el *rod.Element
+	for attempt := 0; attempt < 5; attempt++ {
+		el, err = page.Timeout(5 * time.Second).Element("[data-slate-editor='true']")
+		if err == nil {
+			break
+		}
+		time.Sleep(3 * time.Second)
+	}
+	if el == nil {
+		page.MustClose()
+		return nil, fmt.Errorf("không tìm thấy ô prompt")
+	}
+
+	// Chọn config — Rod CDP Click
+	fg.log("Chọn config...")
+
+	// Helper click tab
+	clickTab := func(keyword, desc string) {
+		tabs, _ := page.Elements(`[role="tab"]`)
+		for _, tab := range tabs {
+			text, _ := tab.Text()
+			if strings.Contains(strings.ToLower(text), strings.ToLower(keyword)) {
+				tab.MustClick()
+				fg.log(fmt.Sprintf("  Clicked %s ✓", desc))
+				time.Sleep(800 * time.Millisecond)
+				return
+			}
+		}
+	}
+
+	// Mở config panel
+	cfgBtns, _ := page.Elements(`button`)
+	for _, btn := range cfgBtns {
+		text, _ := btn.Text()
+		if strings.Contains(text, "crop_") && strings.Contains(text, "x") {
+			btn.MustClick()
+			fg.log("Config panel opened ✓")
+			break
+		}
+	}
+	time.Sleep(2 * time.Second)
+
+	// Video tab
+	clickTab("video", "Video")
+	// Ingredients sub-tab
+	clickTab("ingredient", "Ingredients")
+	// Aspect ratio
+	clickTab(config.AspectRatio, config.AspectRatio)
+	// Count
+	countTabs, _ := page.Elements(`[role="tab"]`)
+	for _, tab := range countTabs {
+		text, _ := tab.Text()
+		if strings.TrimSpace(text) == config.VideoCount {
+			tab.MustClick()
+			fg.log(fmt.Sprintf("  Clicked %s ✓", config.VideoCount))
+			break
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+
+	// Model
+	modelMap := map[string]string{
+		"veo-3.1-fast": "Fast", "veo-3.1-fast-lp": "Lower Priority", "veo-3.1-quality": "Quality",
+	}
+	modelKeyword := modelMap[config.Model]
+	if modelKeyword == "" {
+		modelKeyword = "Fast"
+	}
+	allBtns, _ := page.Elements(`button`)
+	for _, btn := range allBtns {
+		text, _ := btn.Text()
+		if strings.Contains(text, "arrow_drop_down") && strings.Contains(text, "Veo") {
+			btn.MustClick()
+			break
+		}
+	}
+	time.Sleep(1 * time.Second)
+	menuItems, _ := page.Elements(`[role="menuitem"], [role="option"]`)
+	for _, item := range menuItems {
+		text, _ := item.Text()
+		if strings.Contains(text, modelKeyword) {
+			item.MustClick()
+			fg.log(fmt.Sprintf("  Model: %s ✓", modelKeyword))
+			break
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+
+	// Đóng config panel
+	proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMousePressed, X: 640, Y: 300, Button: proto.InputMouseButtonLeft, ClickCount: 1}.Call(page)
+	proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: 640, Y: 300, Button: proto.InputMouseButtonLeft, ClickCount: 1}.Call(page)
+	time.Sleep(1 * time.Second)
+
+	fg.log(fmt.Sprintf("Config: Video | Ingredients | %s | %s | %s ✓", config.AspectRatio, config.VideoCount, config.Model))
+
+	// Upload từng ảnh nhân vật + đặt tên
+	for i, imgPath := range imagePaths {
+		absPath, _ := filepath.Abs(imgPath)
+		charName := ""
+		if i < len(charNames) {
+			charName = charNames[i]
+		}
+		fg.log(fmt.Sprintf("Upload nhân vật %d: %s → '%s'", i+1, filepath.Base(absPath), charName))
+
+		// Upload file
+		fileInputs, _ := page.Elements("input[type='file']")
+		if len(fileInputs) > 0 {
+			fileInputs[0].SetFiles([]string{absPath})
+			time.Sleep(10 * time.Second)
+		}
+		fg.log(fmt.Sprintf("  Đã upload '%s' ✓", filepath.Base(absPath)))
+
+		// Đổi tên ảnh thành tên nhân vật trên Google Flow
+		// Click vào tên file hiện tại để rename
+		if charName != "" {
+			fg.log(fmt.Sprintf("  Đổi tên → '%s'...", charName))
+			// Tìm media item mới upload (bên trái) và double-click tên để rename
+			page.MustEval(fmt.Sprintf(`() => {
+				// Tìm tất cả text nodes chứa tên file
+				const fileName = '%s';
+				const els = document.querySelectorAll('div, span');
+				for (const el of els) {
+					const text = el.textContent?.trim();
+					if (text === fileName && el.children.length === 0) {
+						// Double-click để bật edit mode
+						el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+						return 'found';
+					}
+				}
+				return 'not_found';
+			}`, strings.ReplaceAll(filepath.Base(absPath), "'", "\\'")))
+			time.Sleep(1 * time.Second)
+
+			// Nhập tên mới
+			page.MustEval(fmt.Sprintf(`() => {
+				// Tìm input đang active (rename mode)
+				const inputs = document.querySelectorAll('input[type="text"]');
+				for (const input of inputs) {
+					const r = input.getBoundingClientRect();
+					if (r.width > 50 && r.y > 50) {
+						input.focus();
+						input.select();
+						document.execCommand('insertText', false, '%s');
+						input.dispatchEvent(new Event('change', { bubbles: true }));
+						input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+						return 'renamed';
+					}
+				}
+				return 'no_input';
+			}`, strings.ReplaceAll(charName, "'", "\\'")))
+			time.Sleep(1 * time.Second)
+		}
+	}
+
+	// Nhập prompt — xử lý @TenNhanVat
+	fg.log("Nhập prompt...")
+	el.MustClick()
+	time.Sleep(300 * time.Millisecond)
+	page.MustEval(`() => {
+		const el = document.querySelector('[data-slate-editor="true"]');
+		if (el) { el.focus(); document.execCommand('selectAll', false, null); }
+	}`)
+	time.Sleep(200 * time.Millisecond)
+
+	// Parse prompt: tách phần text và @mentions
+	// Ví dụ: "@NhanVat_A đang đi bộ" → gõ "@" → chờ dropdown → chọn "NhanVat_A" → gõ " đang đi bộ"
+	remaining := prompt
+	for len(remaining) > 0 {
+		atIdx := strings.Index(remaining, "@")
+		if atIdx < 0 {
+			// Không còn @mention, nhập text còn lại
+			el.MustInput(remaining)
+			break
+		}
+
+		// Nhập text trước @
+		if atIdx > 0 {
+			el.MustInput(remaining[:atIdx])
+			time.Sleep(300 * time.Millisecond)
+		}
+
+		// Tìm tên nhân vật sau @
+		remaining = remaining[atIdx+1:]
+		// Lấy tên (đến space hoặc hết string)
+		spaceIdx := strings.IndexAny(remaining, " ,.\n\r\t")
+		var mention string
+		if spaceIdx < 0 {
+			mention = remaining
+			remaining = ""
+		} else {
+			mention = remaining[:spaceIdx]
+			remaining = remaining[spaceIdx:]
+		}
+
+		fg.log(fmt.Sprintf("  Gõ @%s...", mention))
+
+		// Gõ @ để trigger dropdown
+		el.MustInput("@")
+		time.Sleep(1 * time.Second)
+
+		// Gõ tên nhân vật để filter
+		el.MustInput(mention)
+		time.Sleep(1 * time.Second)
+
+		// Tìm và click option trong dropdown
+		page.MustEval(fmt.Sprintf(`() => {
+			// Tìm dropdown/popover/listbox chứa mention
+			const options = document.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] > *, [data-radix-popper-content-wrapper] button, [data-radix-popper-content-wrapper] div[role="option"]');
+			for (const opt of options) {
+				const text = (opt.textContent || '').trim();
+				if (text.includes('%s')) {
+					opt.click();
+					return 'clicked: ' + text;
+				}
+			}
+			// Fallback: tìm bất kỳ popup item nào
+			const popups = document.querySelectorAll('[data-radix-popper-content-wrapper] *, [class*="mention"] *, [class*="dropdown"] *');
+			for (const el of popups) {
+				if (el.children.length === 0 && el.textContent?.includes('%s')) {
+					el.click();
+					return 'popup_click: ' + el.textContent;
+				}
+			}
+			return 'not_found';
+		}`, strings.ReplaceAll(mention, "'", "\\'"), strings.ReplaceAll(mention, "'", "\\'")))
+		time.Sleep(1 * time.Second)
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	fg.log(fmt.Sprintf("Prompt: %s ✓", trunc(prompt, 60)))
+
+	// Inject fetch interceptor
+	page.MustEval(`() => {
+		window.__captured = [];
+		const origFetch = window.fetch;
+		window.fetch = async (...args) => {
+			const res = await origFetch(...args);
+			try {
+				const clone = res.clone();
+				const text = await clone.text();
+				window.__captured.push({ url: args[0]?.toString?.() || '', res: text });
+			} catch {}
+			return res;
+		};
+	}`)
+
+	// Bấm Create
+	fg.log("Bấm tạo video...")
+	submitBtns, _ := page.Elements(`button`)
+	var submitBtn *rod.Element
+	maxX := 0.0
+	for _, btn := range submitBtns {
+		text, _ := btn.Text()
+		box := btn.MustShape()
+		if box != nil && len(box.Quads) > 0 {
+			y := box.Quads[0][1]
+			x := box.Quads[0][0]
+			if y > 700 && (strings.Contains(text, "arrow_forward") || strings.Contains(text, "Create")) && x > maxX {
+				submitBtn = btn
+				maxX = x
+			}
+		}
+	}
+	if submitBtn != nil {
+		browser.HumanClickElement(page, submitBtn)
+		fg.log("  Submitted ✓")
+	}
+	time.Sleep(3 * time.Second)
+
+	// Poll + download
+	fg.log("Đợi video...")
+	time.Sleep(5 * time.Second)
+	result, pollErr := fg.pollForResult(page, 5*time.Minute, 10*time.Second, 3)
+	if pollErr != nil {
+		page.MustClose()
+		return nil, pollErr
+	}
+
+	// Download
+	fg.log(fmt.Sprintf("Tải %d video...", len(result.VideoURLs)))
+	os.MkdirAll(fg.outputDir, 0755)
+	for i, url := range result.VideoURLs {
+		fn := fmt.Sprintf("task_%d_%d.mp4", taskID, i)
+		fp, _ := filepath.Abs(filepath.Join(fg.outputDir, fn))
+		if strings.HasPrefix(url, "blob:") {
+			continue
+		}
+		var finalURL string
+		if strings.Contains(url, "storage.googleapis.com") {
+			finalURL = url
+		} else {
+			dlPage, dlErr := fg.browser.Page(proto.TargetCreateTarget{URL: url})
+			if dlErr != nil {
+				continue
+			}
+			time.Sleep(5 * time.Second)
+			for wait := 0; wait < 3; wait++ {
+				dlInfo, _ := dlPage.Info()
+				if dlInfo != nil {
+					finalURL = dlInfo.URL
+					if finalURL != url && strings.Contains(finalURL, "storage.googleapis.com") {
+						break
+					}
+				}
+				time.Sleep(3 * time.Second)
+			}
+			rod.Try(func() { dlPage.MustClose() })
+		}
+		if finalURL == "" || finalURL == "about:blank" {
+			continue
+		}
+		resp, httpErr := http.Get(finalURL)
+		if httpErr != nil {
+			continue
+		}
+		defer resp.Body.Close()
+		f, fErr := os.Create(fp)
+		if fErr != nil {
+			continue
+		}
+		n, _ := io.Copy(f, resp.Body)
+		f.Close()
+		result.FilePaths = append(result.FilePaths, fp)
+		fg.logOK(fmt.Sprintf("Đã tải: %s (%.1f MB)", fn, float64(n)/(1024*1024)))
+	}
+
+	page.MustClose()
+	return result, nil
+}

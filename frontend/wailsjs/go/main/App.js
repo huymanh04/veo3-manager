@@ -50,6 +50,10 @@ export function FindChrome() {
   return window['go']['main']['App']['FindChrome']();
 }
 
+export function GenerateCharacterVideo(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['GenerateCharacterVideo'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+}
+
 export function GenerateImage(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['GenerateImage'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
