@@ -1,0 +1,166 @@
+{
+  "inputs": [
+    {
+      "tag": "INPUT",
+      "w": 188,
+      "h": 24,
+      "y": 26,
+      "editable": "inherit",
+      "ph": "Văn bản có thể chỉnh sửa",
+      "cls": "sc-68b42f2-2 gemGik"
+    },
+    {
+      "tag": "INPUT",
+      "w": 376,
+      "h": 38,
+      "y": 19,
+      "editable": "inherit",
+      "ph": "",
+      "cls": "sc-a58e6e82-3 kIrzvu"
+    },
+    {
+      "tag": "DIV",
+      "w": 564,
+      "h": 20,
+      "y": 694,
+      "editable": "true",
+      "ph": "",
+      "cls": "sc-cc6342e-0 iTYalL sc-84e494b2-5 gVobbe"
+    },
+    {
+      "tag": "INPUT",
+      "w": 0,
+      "h": 0,
+      "y": 0,
+      "editable": "inherit",
+      "ph": "",
+      "cls": "sc-a40aa0db-0 PhEBj"
+    }
+  ],
+  "buttons": [
+    {
+      "text": "arrow_backQuay lại",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "more_vertTuỳ chọn khác",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "searchTìm kiếm",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "filter_listSắp xếp và lọc",
+      "y": 18,
+      "w": 36,
+      "h": 40
+    },
+    {
+      "text": "addThêm nội dung nghe nhìn",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "play_moviesTrình tạo cảnh",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "settings_2Xem chế độ cài đặt lưới ô",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "more_vertKhác",
+      "y": 22,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "PRO",
+      "y": 14,
+      "w": 99,
+      "h": 48
+    },
+    {
+      "text": "add_2Tạo",
+      "y": 726,
+      "w": 32,
+      "h": 32
+    },
+    {
+      "text": "🍌 Nano Banana 2crop_16_9x2",
+      "y": 725,
+      "w": 156,
+      "h": 34
+    },
+    {
+      "text": "arrow_forwardTạo",
+      "y": 726,
+      "w": 32,
+      "h": 32
+    }
+  ],
+  "selects": [
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "more_vertTuỳ chọn khác",
+      "y": 22,
+      "w": 32
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "filter_listSắp xếp và lọc",
+      "y": 18,
+      "w": 36
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "addThêm nội dung nghe nhìn",
+      "y": 22,
+      "w": 32
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "settings_2Xem chế độ cài đặt lưới ô",
+      "y": 22,
+      "w": 32
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "more_vertKhác",
+      "y": 22,
+      "w": 32
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "add_2Tạo",
+      "y": 726,
+      "w": 32
+    },
+    {
+      "tag": "BUTTON",
+      "role": null,
+      "text": "🍌 Nano Banana 2crop_16_9x2",
+      "y": 725,
+      "w": 156
+    }
+  ],
+  "divs": []
+}

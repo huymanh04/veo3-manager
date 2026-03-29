@@ -1,0 +1,12 @@
+{
+  "requests": null,
+  "responses": null,
+  "summary": {
+    "apiRequests": 0,
+    "postRequests": 0,
+    "totalRequests": 0,
+    "totalResponses": 0,
+    "totalWSFrames": 0
+  },
+  "wsFrames": null
+}

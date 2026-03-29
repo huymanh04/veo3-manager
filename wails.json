@@ -1,0 +1,23 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "veo3-manager",
+  "outputfilename": "veo3-manager",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "Đàm Huy Mạnh",
+    "email": "manhcansa04@gmail.com"
+  },
+  "info": {
+    "companyName": "Veo3 Manager",
+    "productName": "Veo3 Manager",
+    "productVersion": "0.1.0"
+  },
+  "windows": {
+    "webviewIsTransparent": false,
+    "windowIsTranslucent": false,
+    "disableWindowIcon": false
+  }
+}

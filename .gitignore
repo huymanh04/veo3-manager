@@ -1,0 +1,9 @@
+build/bin
+node_modules
+frontend/dist
+chrome-profile/
+output/
+*.db
+*.db-shm
+*.db-wal
+*.exe
