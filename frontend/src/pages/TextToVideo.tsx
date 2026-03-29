@@ -34,6 +34,7 @@ export default function TextToVideo() {
   const [aspectRatio, setAspectRatio] = useState('16:9');
   const [model, setModel] = useState('veo-3.1-fast');
   const [duration, setDuration] = useState('8s');
+  const [resolution, setResolution] = useState('720p');
   const [isRunning, setIsRunning] = useState(false);
 
   const promptLines = textValue.split('\n').filter((l) => l.trim());
@@ -204,12 +205,12 @@ export default function TextToVideo() {
 
         try {
           const result = await callBinding(
-            () => GenerateVideo(task.prompt, task.id, aspectRatio, videoCount, model, duration, ''),
+            () => GenerateVideo(task.prompt, task.id, aspectRatio, videoCount, model, duration, resolution, ''),
             null as any
           );
 
           // Update status + outputs
-          const filePaths: string[] = (result as any)?.filePaths || [];
+          const filePaths: string[] = (result as any)?.filePaths || (result as any)?.paths || [];
           const taskOutputs = filePaths.map((fp: string, idx: number) => ({
             id: Date.now() + idx,
             filePath: '/localfile/' + fp.replace(/\\/g, '/'),
@@ -266,10 +267,15 @@ export default function TextToVideo() {
       { value: '9:16', label: '9:16 (Dọc)' },
     ], onChange: setAspectRatio },
     { label: 'Thời lượng', value: duration, options: [
-      { value: '5s', label: '5 giây' },
+      { value: '4s', label: '4 giây' },
       { value: '6s', label: '6 giây' },
       { value: '8s', label: '8 giây' },
     ], onChange: setDuration },
+    { label: 'Phân giải', value: resolution, options: [
+      { value: '720p', label: '720p' },
+      { value: '1080p', label: '1080p' },
+      { value: '4k', label: '4K' },
+    ], onChange: setResolution },
     { label: 'Số lượng', value: videoCount, options: [
       { value: 'x1', label: 'x1' },
       { value: 'x2', label: 'x2' },
@@ -278,6 +284,7 @@ export default function TextToVideo() {
     ], onChange: setVideoCount },
     { label: 'Model', value: model, options: [
       { value: 'veo-3.1-fast', label: 'Veo 3.1 - Fast' },
+      { value: 'veo-3.1-fast-lp', label: 'Veo 3.1 - Fast [Lower Priority]' },
       { value: 'veo-3.1-quality', label: 'Veo 3.1 - Quality' },
     ], onChange: setModel },
   ];
@@ -307,7 +314,7 @@ export default function TextToVideo() {
       <ActionBar
         onSelectAll={selectAll}
         onRetry={() => {}}
-        onDelete={() => { const ids = Array.from(selectedIds); DeleteTasks(ids).catch(() => {}); setTasks((p) => p.filter((t) => !selectedIds.has(t.id))); setSelectedIds(new Set()); }}
+        onDelete={() => { const ids = Array.from(selectedIds); DeleteTasks(ids).then(() => { toast.success('Đã xóa'); }).catch((e) => { toast.error('Lỗi xóa: ' + e); }); setTasks((p) => p.filter((t) => !selectedIds.has(t.id))); setSelectedIds(new Set()); }}
         onDownloadAll={() => {}}
         onDownloadSelected={() => {}}
         allSelected={tasks.length > 0 && selectedIds.size === tasks.length}
@@ -322,11 +329,11 @@ export default function TextToVideo() {
           onSelectAll={selectAll}
           onPreview={setPreviewTaskId}
           onRetry={() => {}}
-          onDelete={(id) => { DeleteTasks([id]).catch(() => {}); setTasks((p) => p.filter((t) => t.id !== id)); }}
+          onDelete={(id) => { DeleteTasks([id]).then(() => { toast.success('Đã xóa'); }).catch((e) => { toast.error('Lỗi xóa: ' + e); }); setTasks((p) => p.filter((t) => t.id !== id)); }}
         />
       </div>
       <PreviewGallery outputs={previewOutputs} onDownload={() => {}} />
-      <LogPanel />
+      <LogPanel taskIds={tasks.map(t => t.id)} />
     </div>
   );
 

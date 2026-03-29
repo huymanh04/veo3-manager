@@ -3,6 +3,13 @@ import { ImagePlay, ImageOff, Download } from 'lucide-react';
 import type { TaskOutput } from '../../stores/useTaskStore';
 import { Button } from '../ui/Button';
 
+function localFileUrl(path: string | undefined): string {
+  if (!path) return '';
+  // Don't double-prefix if already has /localfile/
+  if (path.startsWith('/localfile/')) return path;
+  return '/localfile/' + path.replace(/\\/g, '/');
+}
+
 interface PreviewGalleryProps {
   outputs: TaskOutput[];
   onDownload: (output: TaskOutput) => void;
@@ -64,13 +71,13 @@ export const PreviewGallery: React.FC<PreviewGalleryProps> = ({ outputs, onDownl
       >
         {current.fileType === 'video' ? (
           <video
-            src={current.filePath}
+            src={localFileUrl(current.filePath)}
             controls
             style={{ maxHeight: 200, maxWidth: '100%', objectFit: 'contain' }}
           />
         ) : (
           <img
-            src={current.filePath}
+            src={localFileUrl(current.filePath)}
             alt=""
             style={{ maxHeight: 200, maxWidth: '100%', objectFit: 'contain' }}
           />
@@ -99,6 +106,7 @@ export const PreviewGallery: React.FC<PreviewGalleryProps> = ({ outputs, onDownl
                 overflow: 'hidden',
                 cursor: 'pointer',
                 flexShrink: 0,
+                background: 'var(--bg-card)',
                 transition: 'border 150ms',
               }}
               onMouseEnter={(e) => {
@@ -108,11 +116,27 @@ export const PreviewGallery: React.FC<PreviewGalleryProps> = ({ outputs, onDownl
                 e.currentTarget.style.borderColor = i === activeIndex ? 'var(--accent)' : 'transparent';
               }}
             >
-              <img
-                src={out.thumbnailPath}
-                alt=""
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              />
+              {out.thumbnailPath && !out.thumbnailPath.endsWith('.mp4') ? (
+                <img
+                  src={localFileUrl(out.thumbnailPath)}
+                  alt=""
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : out.fileType === 'video' ? (
+                <video
+                  src={localFileUrl(out.filePath)}
+                  muted
+                  preload="metadata"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  onLoadedData={(e) => { (e.target as HTMLVideoElement).currentTime = 1; }}
+                />
+              ) : (
+                <img
+                  src={localFileUrl(out.filePath)}
+                  alt=""
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              )}
             </div>
           ))}
         </div>

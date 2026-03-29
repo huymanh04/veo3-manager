@@ -27,7 +27,7 @@ func main() {
 	browser := rod.New().ControlURL(controlURL)
 	browser.MustConnect()
 
-	page := browser.MustPage("https://labs.google/fx/tools/video-fx")
+	page := browser.MustPage("https://labs.google/fx/tools/flow")
 	page.MustWaitLoad()
 	time.Sleep(4 * time.Second)
 	rod.Try(func() { page.MustWaitStable() })

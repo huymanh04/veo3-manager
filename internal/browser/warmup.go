@@ -28,11 +28,16 @@ func WarmupBrowser(page *rod.Page, logCb func(string)) error {
 	page.MustWaitLoad()
 	time.Sleep(2 * time.Second)
 
-	// Gõ tìm kiếm giả
+	// Gõ tìm kiếm giả — dùng query tự nhiên, KHÔNG liên quan tới AI video
+	// (Google correlate search pattern với labs access → detect automation)
 	searchQueries := []string{
-		"google labs ai video",
-		"veo 3 video generation",
-		"how to make ai videos",
+		"best restaurants near me",
+		"weather today",
+		"how to cook pasta carbonara",
+		"latest tech news 2025",
+		"what time is it in new york",
+		"javascript array methods",
+		"top movies this week",
 	}
 	query := searchQueries[rand.Intn(len(searchQueries))]
 	el, err := page.Timeout(5 * time.Second).Element("textarea[name='q'], input[name='q']")
@@ -73,7 +78,7 @@ func WarmupBrowser(page *rod.Page, logCb func(string)) error {
 
 	// ═══ 5. Vào trang FX tools — load reCAPTCHA script lần đầu ═══
 	log("Load trang Video FX lần đầu...")
-	page.Navigate("https://labs.google/fx/tools/video-fx")
+	page.Navigate("https://labs.google/fx/tools/flow")
 	page.MustWaitLoad()
 	time.Sleep(4 * time.Second)
 

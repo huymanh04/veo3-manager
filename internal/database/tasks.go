@@ -191,9 +191,9 @@ func (db *DB) GetDashboardStats() (DashboardStats, error) {
 	err := db.reader.QueryRow(`
 		SELECT
 			COUNT(*),
-			SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END),
-			SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END)
+			COALESCE(SUM(CASE WHEN status = 'completed' OR status = 'success' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'failed' OR status = 'error' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0)
 		FROM tasks
 	`).Scan(&s.Total, &s.Completed, &s.Failed, &s.Running)
 	if err != nil {

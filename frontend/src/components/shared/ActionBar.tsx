@@ -38,13 +38,13 @@ export const ActionBar: React.FC<ActionBarProps> = ({
         gap: 6,
       }}
     >
-      <label
+      <div
         style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)' }}
         onClick={onSelectAll}
       >
-        <Checkbox checked={allSelected} onChange={() => onSelectAll()} />
+        <Checkbox checked={allSelected} onChange={() => {/* handled by parent div onClick */}} />
         Chọn tất cả
-      </label>
+      </div>
 
       <Button variant="primary" size="sm" icon={RefreshCw} disabled={!hasSelection} onClick={onRetry}>
         Tạo lại

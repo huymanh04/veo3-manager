@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -77,7 +80,7 @@ func buildLocalState() map[string]interface{} {
 			"app_locale": "vi",
 		},
 		"profile": map[string]interface{}{
-			"created_by_version": "137.0.7151.41",
+			"created_by_version": detectChromeVersion(),
 			"info_cache": map[string]interface{}{
 				"Default": map[string]interface{}{
 					"active_time":             chromeTime,
@@ -182,7 +185,7 @@ func buildPreferences() map[string]interface{} {
 				"initialized": true,
 			},
 			"chrome_url_overrides": map[string]interface{}{},
-			"last_chrome_version":  "137.0.7151.41",
+			"last_chrome_version":  detectChromeVersion(),
 		},
 		"intl": map[string]interface{}{
 			"accept_languages":    "vi-VN,vi,en-US,en",
@@ -264,6 +267,26 @@ func buildPreferences() map[string]interface{} {
 			"offset_minutes": timezoneOffsetMinutes,
 		},
 	}
+}
+
+// detectChromeVersion lấy version Chrome thật từ binary.
+// Profile phải match version thật — nếu không Google phát hiện inconsistency.
+func detectChromeVersion() string {
+	chromePath := FindChrome()
+	if chromePath == "" {
+		return "137.0.7151.41" // fallback
+	}
+	// Chạy chrome --version
+	out, err := exec.Command(chromePath, "--version").Output()
+	if err == nil {
+		re := regexp.MustCompile(`(\d+\.\d+\.\d+\.\d+)`)
+		match := re.FindString(strings.TrimSpace(string(out)))
+		if match != "" {
+			return match
+		}
+	}
+	// Fallback: lấy từ registry
+	return "137.0.7151.41"
 }
 
 func generateClientID() string {

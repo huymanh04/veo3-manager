@@ -38,6 +38,10 @@ export function CreateTasks(arg1, arg2) {
   return window['go']['main']['App']['CreateTasks'](arg1, arg2);
 }
 
+export function DeleteProfile() {
+  return window['go']['main']['App']['DeleteProfile']();
+}
+
 export function DeleteTasks(arg1) {
   return window['go']['main']['App']['DeleteTasks'](arg1);
 }
@@ -46,12 +50,16 @@ export function FindChrome() {
   return window['go']['main']['App']['FindChrome']();
 }
 
-export function GenerateImageToVideo(arg1, arg2, arg3, arg4, arg5, arg6) {
-  return window['go']['main']['App']['GenerateImageToVideo'](arg1, arg2, arg3, arg4, arg5, arg6);
+export function GenerateImage(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['GenerateImage'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
 
-export function GenerateVideo(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
-  return window['go']['main']['App']['GenerateVideo'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+export function GenerateImageToVideo(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+  return window['go']['main']['App']['GenerateImageToVideo'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+}
+
+export function GenerateVideo(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+  return window['go']['main']['App']['GenerateVideo'](arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
 }
 
 export function GetAppInfo() {

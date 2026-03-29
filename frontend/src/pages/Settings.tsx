@@ -19,6 +19,7 @@ import {
   CaptureAPI,
   ConnectAndCapture,
   GetWSFrames,
+  DeleteProfile,
 } from '../../wailsjs/go/main/App';
 import {
   Settings as SettingsIcon,
@@ -308,7 +309,16 @@ export default function Settings() {
               <Button variant="primary" size="sm" onClick={handleAutoLogin}>
                 Tự Động Đăng Nhập
               </Button>
-              <Button variant="danger" size="sm" onClick={() => {}}>
+              <Button variant="danger" size="sm" onClick={async () => {
+                try {
+                  await saveFirst();
+                  toast.info('Đang xóa profile Chrome...');
+                  await callBinding(() => DeleteProfile(), undefined as void);
+                  toast.success('Đã xóa profile — profile mới sẽ được tạo khi kết nối lại');
+                } catch (e) {
+                  toast.error('Lỗi xóa profile: ' + (e instanceof Error ? e.message : String(e)));
+                }
+              }}>
                 Xóa Profile
               </Button>
               <Button variant="outline" size="sm" onClick={handleCheckConnection}>

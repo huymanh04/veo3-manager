@@ -1,4 +1,5 @@
-import React, { Suspense } from 'react';
+import React, { Component, Suspense } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { useAppStore, type PageId } from '../../stores/useAppStore';
 
 const ImagePrompt = React.lazy(() => import('../../pages/ImagePrompt'));
@@ -48,15 +49,67 @@ function LoadingSpinner() {
   );
 }
 
+class ErrorBoundary extends Component<
+  { children: React.ReactNode; onReset?: () => void },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'var(--text-muted)' }}>
+          <AlertTriangle size={32} style={{ color: 'var(--orange)' }} />
+          <span style={{ fontSize: 14 }}>Đã xảy ra lỗi</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 400, textAlign: 'center' }}>{this.state.error.message}</span>
+          <button
+            onClick={() => this.setState({ error: null })}
+            style={{ marginTop: 8, padding: '6px 16px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)', cursor: 'pointer', fontSize: 13 }}
+          >
+            Thử lại
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// Keep all visited pages mounted to preserve state (logs, tasks, running status)
+const visitedPages = new Set<PageId>();
+
 export default function MainContent() {
   const activePage = useAppStore((s) => s.activePage);
-  const PageComponent = pageMap[activePage];
+  visitedPages.add(activePage);
 
   return (
-    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-      <Suspense fallback={<LoadingSpinner />}>
-        {PageComponent ? <PageComponent /> : <LoadingSpinner />}
-      </Suspense>
+    <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', position: 'relative' }}>
+      {(Object.entries(pageMap) as [PageId, React.LazyExoticComponent<React.ComponentType>][]).map(([pageId, PageComponent]) => {
+        const isActive = pageId === activePage;
+        const wasVisited = visitedPages.has(pageId);
+        if (!wasVisited) return null;
+        return (
+          <div
+            key={pageId}
+            style={{
+              display: isActive ? 'flex' : 'none',
+              flexDirection: 'column',
+              flex: 1,
+              overflow: 'hidden',
+            }}
+          >
+            <ErrorBoundary>
+              <Suspense fallback={<LoadingSpinner />}>
+                <PageComponent />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        );
+      })}
     </div>
   );
 }

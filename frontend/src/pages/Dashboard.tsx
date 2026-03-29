@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { LayoutDashboard, BarChart3, CheckCircle, XCircle, Loader2, Inbox } from 'lucide-react';
 import { PageHeader } from '../components/shared/PageHeader';
 import { StatusBadge } from '../components/shared/StatusBadge';
+import { LogPanel } from '../components/shared/LogPanel';
 import { callBinding } from '../lib/wails';
 import { GetDashboardStats, GetRecentTasks } from '../../wailsjs/go/main/App';
+import { useWailsEvent } from '../hooks/useEvents';
 import type { database } from '../../wailsjs/go/models';
 
 const statCards = [
@@ -34,31 +36,45 @@ export default function Dashboard() {
   const [counts, setCounts] = useState({ total: 0, completed: 0, failed: 0, running: 0 });
   const [recentTasks, setRecentTasks] = useState<database.Task[]>([]);
 
-  useEffect(() => {
+  const fetchData = async () => {
     callBinding(
       () => GetDashboardStats(),
       { total: 0, completed: 0, failed: 0, running: 0 } as database.DashboardStats,
     ).then((stats) => {
-      setCounts({
-        total: stats.total,
-        completed: stats.completed,
-        failed: stats.failed,
-        running: stats.running,
-      });
+      if (stats) {
+        setCounts({
+          total: stats.total ?? 0,
+          completed: stats.completed ?? 0,
+          failed: stats.failed ?? 0,
+          running: stats.running ?? 0,
+        });
+      }
     }).catch(() => {});
 
-    callBinding(() => GetRecentTasks(5), []).then((tasks) => {
-      setRecentTasks(tasks);
+    callBinding(() => GetRecentTasks(10), []).then((tasks) => {
+      setRecentTasks(tasks ?? []);
     }).catch(() => {});
+  };
+
+  // Listen to task:update events for instant refresh
+  const onTaskUpdate = useCallback(() => {
+    fetchData();
+  }, []);
+  useWailsEvent('task:update', onTaskUpdate);
+
+  useEffect(() => {
+    fetchData();
+    const interval = setInterval(fetchData, 5000);
+    return () => clearInterval(interval);
   }, []);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <PageHeader icon={LayoutDashboard} title="Dashboard" />
 
-      <div style={{ flex: 1, overflowY: 'auto' }}>
+      <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
         {/* Stats grid */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, padding: 16 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, padding: 16 }}>
           {statCards.map((card) => {
             const Icon = card.icon;
             return (
@@ -89,7 +105,7 @@ export default function Dashboard() {
         </div>
 
         {/* Recent tasks */}
-        <div style={{ padding: '0 16px 16px' }}>
+        <div style={{ padding: '0 16px 16px', flex: 1 }}>
           <div style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--text-muted)', fontWeight: 600, letterSpacing: 0.5, marginBottom: 10 }}>
             TASKS GẦN ĐÂY
           </div>
@@ -137,6 +153,9 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* Log Panel */}
+      <LogPanel />
     </div>
   );
 }

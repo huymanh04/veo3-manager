@@ -20,9 +20,10 @@ const levelLabel: Record<LogLevel, string> = {
   info: 'ℹ',
 };
 
-export const LogPanel: React.FC = () => {
+export const LogPanel: React.FC<{ taskIds?: number[] }> = ({ taskIds }) => {
   const [expanded, setExpanded] = useState(true);
-  const { logs, clearLogs } = useLogStore();
+  const { logs: allLogs, clearLogs } = useLogStore();
+  const logs = taskIds ? allLogs.filter((l) => l.taskId === null || taskIds.includes(l.taskId!)) : allLogs;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [panelHeight, setPanelHeight] = useState(250);
   const dragging = useRef(false);

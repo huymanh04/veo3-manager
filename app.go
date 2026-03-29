@@ -148,6 +148,30 @@ func (a *App) LaunchBrowser() error {
 	return a.browser.Launch()
 }
 
+func (a *App) DeleteProfile() error {
+	// 1. Đóng browser trước (nếu đang chạy)
+	if a.browser != nil {
+		a.browser.Close()
+	}
+
+	// 2. Lấy profile path
+	profilePath, _ := a.db.GetSetting("profile_path")
+	if profilePath == "" {
+		return fmt.Errorf("chưa cấu hình profile path")
+	}
+
+	// 3. Xóa toàn bộ folder profile
+	if _, err := os.Stat(profilePath); os.IsNotExist(err) {
+		return fmt.Errorf("folder profile không tồn tại: %s", profilePath)
+	}
+
+	if err := os.RemoveAll(profilePath); err != nil {
+		return fmt.Errorf("không xóa được profile: %w", err)
+	}
+
+	return nil
+}
+
 func (a *App) CloseBrowser() error {
 	if a.browser != nil {
 		return a.browser.Close()
@@ -307,6 +331,9 @@ func (a *App) GetQueueProgress() map[string]int {
 // ═══════════════════════════════════════
 
 func (a *App) GetSettings() (map[string]string, error) {
+	if a.db == nil {
+		return map[string]string{}, nil
+	}
 	return a.db.GetAllSettings()
 }
 
@@ -414,10 +441,16 @@ func (a *App) OpenOutputFolder() error {
 // ═══════════════════════════════════════
 
 func (a *App) GetDashboardStats() (database.DashboardStats, error) {
+	if a.db == nil {
+		return database.DashboardStats{}, nil
+	}
 	return a.db.GetDashboardStats()
 }
 
 func (a *App) GetRecentTasks(limit int) ([]database.Task, error) {
+	if a.db == nil {
+		return []database.Task{}, nil
+	}
 	return a.db.GetRecentTasks(limit)
 }
 
@@ -426,10 +459,16 @@ func (a *App) GetRecentTasks(limit int) ([]database.Task, error) {
 // ═══════════════════════════════════════
 
 func (a *App) GetLogs(limit int) ([]database.LogEntry, error) {
+	if a.db == nil {
+		return []database.LogEntry{}, nil
+	}
 	return a.db.GetLogs(nil, limit)
 }
 
 func (a *App) ClearLogs() error {
+	if a.db == nil {
+		return nil
+	}
 	return a.db.ClearLogs()
 }
 
@@ -557,7 +596,7 @@ func (a *App) ConnectAndCapture() (map[string]interface{}, error) {
 
 	// 2. Mở trang Google Flow
 	runtime.LogInfo(a.ctx, "[ConnectAndCapture] Mở Google Flow...")
-	page, err := browser.NewCleanPage(b, "https://labs.google/fx/tools/video-fx")
+	page, err := browser.NewCleanPage(b, "https://labs.google/fx/tools/flow")
 	if err != nil {
 		return nil, fmt.Errorf("không mở được Flow: %v", err)
 	}
@@ -644,7 +683,7 @@ func truncateStr(s string, max int) string {
 // ═══════════════════════════════════════
 
 // GenerateVideo tạo video từ prompt bằng Google Labs Flow.
-func (a *App) GenerateVideo(prompt string, taskID int64, aspectRatio string, videoCount string, model string, duration string, imagePath string) (map[string]interface{}, error) {
+func (a *App) GenerateVideo(prompt string, taskID int64, aspectRatio string, videoCount string, model string, duration string, resolution string, imagePath string) (map[string]interface{}, error) {
 	// Tự mở Chrome nếu chưa mở
 	if !a.browser.IsConnected() {
 		runtime.LogInfo(a.ctx, "[GenerateVideo] Chrome chưa mở, đang tự launch...")
@@ -685,12 +724,16 @@ func (a *App) GenerateVideo(prompt string, taskID int64, aspectRatio string, vid
 	if duration == "" {
 		duration = "8s"
 	}
+	if resolution == "" {
+		resolution = "720p"
+	}
 	config := generator.FlowConfig{
 		MediaType:   "video",
 		AspectRatio: aspectRatio,
 		VideoCount:  videoCount,
 		Model:       model,
 		Duration:    duration,
+		Resolution:  resolution,
 		SubTab:      "ingredients",
 		ImagePath:   imagePath,
 	}
@@ -713,8 +756,68 @@ func (a *App) GenerateVideo(prompt string, taskID int64, aspectRatio string, vid
 	}, nil
 }
 
+// GenerateImage tạo ảnh từ prompt bằng Google Flow (mode Image).
+func (a *App) GenerateImage(prompt string, taskID int64, aspectRatio string, imageCount string, model string, refImagePath string) (map[string]interface{}, error) {
+	if !a.browser.IsConnected() {
+		if err := a.browser.Launch(); err != nil {
+			return nil, fmt.Errorf("không mở được Chrome: %v", err)
+		}
+	}
+	b := a.browser.GetBrowser()
+	if b == nil {
+		return nil, fmt.Errorf("Chrome chưa mở")
+	}
+
+	outputPath, _ := a.db.GetSetting("output_path")
+	if outputPath == "" {
+		outputPath = "output"
+	}
+
+	fg := generator.NewFlowGenerator(b, outputPath, func(level, msg string) {
+		a.db.AddLog(&taskID, level, msg)
+		runtime.EventsEmit(a.ctx, "log:update", map[string]interface{}{
+			"taskId": taskID, "level": level, "message": msg,
+		})
+	})
+
+	if aspectRatio == "" {
+		aspectRatio = "1:1"
+	}
+	if imageCount == "" {
+		imageCount = "x1"
+	}
+	if model == "" {
+		model = "nano-banana-pro"
+	}
+	config := generator.FlowConfig{
+		MediaType:   "image",
+		AspectRatio: aspectRatio,
+		VideoCount:  imageCount,
+		Model:       model,
+		SubTab:      "",
+		ImagePath:   refImagePath,
+	}
+	result, err := fg.GenerateVideo(prompt, config, taskID)
+	if err != nil {
+		a.db.UpdateTaskStatus(taskID, "error")
+		runtime.EventsEmit(a.ctx, "task:update", map[string]interface{}{"taskId": taskID, "status": "error"})
+		return nil, err
+	}
+
+	for _, fp := range result.FilePaths {
+		a.db.CreateOutput(taskID, fp, "image", "")
+	}
+	a.db.UpdateTaskStatus(taskID, "success")
+	runtime.EventsEmit(a.ctx, "task:update", map[string]interface{}{"taskId": taskID, "status": "success"})
+
+	return map[string]interface{}{
+		"images": len(result.FilePaths),
+		"paths":  result.FilePaths,
+	}, nil
+}
+
 // GenerateImageToVideo tạo video từ ảnh + prompt.
-func (a *App) GenerateImageToVideo(imagePath string, prompt string, taskID int64, duration string, aspectRatio string, model string) (map[string]interface{}, error) {
+func (a *App) GenerateImageToVideo(imagePath string, prompt string, taskID int64, duration string, aspectRatio string, model string, resolution string, endImagePath string) (map[string]interface{}, error) {
 	if !a.browser.IsConnected() {
 		if err := a.browser.Launch(); err != nil {
 			return nil, fmt.Errorf("không mở được Chrome: %v", err)
@@ -727,9 +830,10 @@ func (a *App) GenerateImageToVideo(imagePath string, prompt string, taskID int64
 	}
 
 	config := generator.ImageToVideoConfig{
-		Duration:    duration,
-		AspectRatio: aspectRatio,
-		Model:       model,
+		Duration:     duration,
+		AspectRatio:  aspectRatio,
+		Model:        model,
+		EndImagePath: endImagePath,
 	}
 
 	outputs, err := generator.GenerateImageToVideo(

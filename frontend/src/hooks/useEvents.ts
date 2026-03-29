@@ -1,23 +1,16 @@
 import { useEffect, useCallback } from 'react';
 import { useLogStore } from '../stores/useLogStore';
 import type { LogLevel } from '../stores/useLogStore';
+import {
+  EventsOn as _EventsOn,
+  EventsOff as _EventsOff,
+  EventsEmit as _EventsEmit,
+} from '../../wailsjs/runtime/runtime';
 
-// Wails runtime functions
-let EventsOn: ((eventName: string, callback: (...args: unknown[]) => void) => () => void) | null = null;
-let EventsOff: ((eventName: string) => void) | null = null;
-let EventsEmit: ((eventName: string, ...data: unknown[]) => void) | null = null;
-
-// Try to load Wails runtime
-try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const runtime = require('../../wailsjs/runtime/runtime');
-  EventsOn = runtime.EventsOn;
-  EventsOff = runtime.EventsOff;
-  EventsEmit = runtime.EventsEmit;
-  console.log('[Events] Wails runtime loaded OK');
-} catch (e) {
-  console.warn('[Events] Wails runtime not available:', e);
-}
+// Wails runtime functions (imported as ESM)
+const EventsOn = _EventsOn;
+const EventsOff = _EventsOff;
+const EventsEmit = _EventsEmit;
 
 export function useWailsEvent(eventName: string, callback: (...args: unknown[]) => void): void {
   useEffect(() => {

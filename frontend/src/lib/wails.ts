@@ -2,14 +2,17 @@
 export async function callBinding<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   try {
     const result = await fn();
-    return result;
+    return result ?? fallback;
   } catch (e) {
-    // Only swallow "not a function" errors (dev mode without Wails)
-    if (e instanceof TypeError && e.message.includes('is not a function')) {
+    if (
+      e instanceof TypeError &&
+      (e.message.includes('is not a function') ||
+       e.message.includes('Cannot read properties of undefined') ||
+       e.message.includes('Cannot read properties of null'))
+    ) {
       console.warn('[Wails] Binding not available:', e.message);
       return fallback;
     }
-    // All other errors: re-throw so caller can handle
     throw e;
   }
 }

@@ -8,7 +8,7 @@ import (
 	"veo3-manager/internal/browser"
 )
 
-const labsImageURL = "https://labs.google.com/fx/tools/image-fx"
+const labsImageURL = "https://labs.google/fx/tools/flow"
 
 // ImagePromptConfig holds configuration for image-from-prompt generation.
 type ImagePromptConfig struct {

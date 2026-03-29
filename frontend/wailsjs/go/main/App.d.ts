@@ -22,13 +22,17 @@ export function CreateProject(arg1:string,arg2:string,arg3:string):Promise<datab
 
 export function CreateTasks(arg1:number,arg2:Array<main.TaskInput>):Promise<Array<database.Task>>;
 
+export function DeleteProfile():Promise<void>;
+
 export function DeleteTasks(arg1:Array<number>):Promise<void>;
 
 export function FindChrome():Promise<string>;
 
-export function GenerateImageToVideo(arg1:string,arg2:string,arg3:number,arg4:string,arg5:string,arg6:string):Promise<Record<string, any>>;
+export function GenerateImage(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string):Promise<Record<string, any>>;
 
-export function GenerateVideo(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string):Promise<Record<string, any>>;
+export function GenerateImageToVideo(arg1:string,arg2:string,arg3:number,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string):Promise<Record<string, any>>;
+
+export function GenerateVideo(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string,arg8:string):Promise<Record<string, any>>;
 
 export function GetAppInfo():Promise<Record<string, string>>;
 

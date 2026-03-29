@@ -13,7 +13,7 @@ import { Button } from '../components/ui/Button';
 import { toast } from 'sonner';
 import { callBinding } from '../lib/wails';
 import { useLogStore } from '../stores/useLogStore';
-import { CreateProject, CreateTasks, GenerateVideo, OpenOutputFolder, GetTasks, DeleteTasks, SelectMultipleFiles } from '../../wailsjs/go/main/App';
+import { CreateProject, CreateTasks, GenerateImageToVideo, OpenOutputFolder, GetTasks, DeleteTasks, SelectMultipleFiles } from '../../wailsjs/go/main/App';
 import type { Task, TaskOutput } from '../stores/useTaskStore';
 
 interface UploadedImage {
@@ -21,6 +21,7 @@ interface UploadedImage {
   file: File;
   url: string;
   path?: string; // absolute path for backend
+  prompt: string; // prompt riêng cho mỗi ảnh
 }
 
 const sectionHeader: React.CSSProperties = {
@@ -34,7 +35,7 @@ const sectionHeader: React.CSSProperties = {
 
 export default function ImageToVideo() {
   const [images, setImages] = useState<UploadedImage[]>([]);
-  const [prompts, setPrompts] = useState('');
+  const [bulkPrompt, setBulkPrompt] = useState('');
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -42,6 +43,7 @@ export default function ImageToVideo() {
   const [previewTaskId, setPreviewTaskId] = useState<number | null>(null);
 
   const [duration, setDuration] = useState('8s');
+  const [resolution, setResolution] = useState('720p');
   const [aspectRatio, setAspectRatio] = useState('16:9');
   const [model, setModel] = useState('veo-3.1-fast');
 
@@ -78,7 +80,7 @@ export default function ImageToVideo() {
   const handleFiles = useCallback((files: File[]) => {
     const newImages = files
       .filter((f) => f.type.startsWith('image/'))
-      .map((f) => ({ id: crypto.randomUUID(), file: f, url: URL.createObjectURL(f) }));
+      .map((f) => ({ id: crypto.randomUUID(), file: f, url: URL.createObjectURL(f), prompt: '' }));
     setImages((prev) => [...prev, ...newImages]);
   }, []);
 
@@ -91,7 +93,8 @@ export default function ImageToVideo() {
           id: crypto.randomUUID(),
           file: new File([], p.split(/[\\/]/).pop() || 'image'),
           url: '/localfile/' + p.replace(/\\/g, '/'),
-          path: p, // absolute path cho backend
+          path: p,
+          prompt: '',
         }));
         setImages((prev) => [...prev, ...newImages]);
       }
@@ -120,7 +123,15 @@ export default function ImageToVideo() {
   };
   const handleDragEnd = () => setDragIdx(null);
 
-  const promptLines = useMemo(() => prompts.split('\n').filter((l) => l.trim()), [prompts]);
+  const updateImagePrompt = useCallback((id: string, prompt: string) => {
+    setImages((prev) => prev.map((img) => img.id === id ? { ...img, prompt } : img));
+  }, []);
+
+  const applyBulkPrompt = useCallback(() => {
+    if (!bulkPrompt.trim()) return;
+    setImages((prev) => prev.map((img) => ({ ...img, prompt: img.prompt || bulkPrompt.trim() })));
+    toast.success('Đã áp dụng prompt cho các ảnh chưa có prompt');
+  }, [bulkPrompt]);
 
   const handleStart = async () => {
     if (images.length === 0) {
@@ -131,12 +142,13 @@ export default function ImageToVideo() {
       toast.error('Ảnh phải chọn từ nút "Chọn ảnh từ máy tính" (không kéo thả)');
       return;
     }
-    if (promptLines.length === 0) {
-      toast.error('Chưa có prompt');
+    const imagesWithPrompt = images.filter(img => img.prompt.trim());
+    if (imagesWithPrompt.length === 0) {
+      toast.error('Chưa nhập prompt cho ảnh nào');
       return;
     }
     setIsRunning(true);
-    toast.info(`Bắt đầu tạo ${promptLines.length} video từ ảnh...`);
+    toast.info(`Bắt đầu tạo ${imagesWithPrompt.length} video từ ảnh...`);
 
     try {
       const project = await callBinding(
@@ -145,11 +157,11 @@ export default function ImageToVideo() {
       );
       if (!project) { toast.error('Không tạo được project'); setIsRunning(false); return; }
 
-      const taskInputs = promptLines.map((prompt) => ({
+      const taskInputs = imagesWithPrompt.map((img) => ({
         type: 'image_to_video',
-        prompt,
+        prompt: img.prompt,
         model,
-        configJson: JSON.stringify({ aspectRatio, duration, model }),
+        configJson: JSON.stringify({ aspectRatio, duration, model, imagePath: img.path }),
       }));
 
       const dbTasks = await callBinding(() => CreateTasks(project.id, taskInputs), [] as any[]);
@@ -164,13 +176,12 @@ export default function ImageToVideo() {
         const task = newTasks[i];
         setTasks((prev) => prev.map((t) => t.id === task.id ? { ...t, status: 'running' as const } : t));
         try {
-          // Gửi kèm image path nếu có
-          const imgPath = images[i]?.path || '';
+          const imgPath = imagesWithPrompt[i]?.path || '';
           const result = await callBinding(
-            () => GenerateVideo(task.prompt, task.id, aspectRatio, 'x1', model, duration, imgPath),
+            () => GenerateImageToVideo(imgPath, task.prompt, task.id, duration, aspectRatio, model, resolution, ''),
             null as any
           );
-          const filePaths: string[] = (result as any)?.filePaths || (result as any)?.paths || [];
+          const filePaths: string[] = (result as any)?.filePaths || [];
           const taskOutputs = filePaths.map((fp: string, idx: number) => ({
             id: Date.now() + idx,
             filePath: '/localfile/' + fp.replace(/\\/g, '/'),
@@ -203,12 +214,12 @@ export default function ImageToVideo() {
         </Button>
         {images.length > 0 && (
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
-            Đã chọn {images.length} ảnh
+            Đã chọn {images.length} ảnh — nhập prompt bên cạnh mỗi ảnh
           </div>
         )}
 
         {images.length > 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginTop: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
             {images.map((img, i) => (
               <div
                 key={img.id}
@@ -217,15 +228,33 @@ export default function ImageToVideo() {
                 onDragOver={(e) => handleDragOver(e, i)}
                 onDragEnd={handleDragEnd}
                 style={{
-                  position: 'relative', aspectRatio: '16/9', borderRadius: 6,
-                  border: dragIdx === i ? '2px solid var(--accent)' : '2px solid var(--border)',
-                  overflow: 'hidden', cursor: 'grab', background: 'var(--bg-card)',
+                  display: 'flex', gap: 10, padding: 8, borderRadius: 8,
+                  border: dragIdx === i ? '2px solid var(--accent)' : '1px solid var(--border)',
+                  background: 'var(--bg-panel)',
                 }}
               >
-                <img src={img.path ? '/localfile/' + img.path.replace(/\\/g, '/') : img.url} alt={`Upload ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                <span style={{ position: 'absolute', top: 4, left: 4, background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 10, fontWeight: 600, padding: '2px 6px', borderRadius: 4 }}>{i + 1}</span>
-                <GripVertical size={14} style={{ position: 'absolute', bottom: 4, left: 4, color: 'rgba(255,255,255,0.6)' }} />
-                <button onClick={(e) => { e.stopPropagation(); removeImage(img.id); }} style={{ position: 'absolute', top: 4, right: 4, width: 20, height: 20, borderRadius: 4, background: 'rgba(0,0,0,0.7)', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
+                {/* Thumbnail */}
+                <div style={{ position: 'relative', width: 100, height: 75, flexShrink: 0, borderRadius: 6, overflow: 'hidden', background: 'var(--bg-card)', cursor: 'grab' }}>
+                  <img src={img.path ? '/localfile/' + img.path.replace(/\\/g, '/') : img.url} alt={`Upload ${i + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <span style={{ position: 'absolute', top: 3, left: 3, background: 'rgba(0,0,0,0.7)', color: '#fff', fontSize: 10, fontWeight: 600, padding: '1px 5px', borderRadius: 3 }}>{i + 1}</span>
+                </div>
+                {/* Prompt input */}
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <textarea
+                    value={img.prompt}
+                    onChange={(e) => updateImagePrompt(img.id, e.target.value)}
+                    placeholder={`Prompt cho ảnh ${i + 1}...`}
+                    style={{
+                      flex: 1, minHeight: 50, resize: 'vertical', padding: '6px 8px', fontSize: 12,
+                      background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 4,
+                      color: 'var(--text-primary)', fontFamily: 'inherit', outline: 'none',
+                    }}
+                    onFocus={(e) => { e.target.style.borderColor = 'var(--accent)'; }}
+                    onBlur={(e) => { e.target.style.borderColor = 'var(--border)'; }}
+                  />
+                </div>
+                {/* Delete button */}
+                <button onClick={(e) => { e.stopPropagation(); removeImage(img.id); }} style={{ alignSelf: 'flex-start', width: 24, height: 24, borderRadius: 4, background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, flexShrink: 0 }}>
                   <X size={12} />
                 </button>
               </div>
@@ -233,9 +262,21 @@ export default function ImageToVideo() {
           </div>
         )}
 
-        <div style={{ ...sectionHeader, marginTop: 20 }}>BƯỚC 2 — NHẬP PROMPT</div>
-        <Textarea value={prompts} onChange={(e) => setPrompts(e.target.value)} placeholder="Nhập prompt, mỗi dòng tương ứng với 1 ảnh..." style={{ minHeight: 120 }} />
-        <Button variant="outline" size="sm" icon={ClipboardPaste} style={{ marginTop: 8 }} onClick={async () => { try { const text = await navigator.clipboard.readText(); setPrompts((prev) => (prev ? prev + '\n' + text : text)); } catch {} }}>Dán hàng loạt</Button>
+        {/* Bulk prompt */}
+        {images.length > 0 && (
+          <div style={{ marginTop: 16, padding: 10, background: 'var(--bg-card)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>Áp dụng prompt chung (cho ảnh chưa có prompt)</div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                value={bulkPrompt}
+                onChange={(e) => setBulkPrompt(e.target.value)}
+                placeholder="Prompt chung cho tất cả ảnh..."
+                style={{ flex: 1, padding: '6px 8px', fontSize: 12, background: 'var(--bg-app)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)', outline: 'none' }}
+              />
+              <Button variant="outline" size="sm" onClick={applyBulkPrompt}>Áp dụng</Button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -245,7 +286,7 @@ export default function ImageToVideo() {
       <ActionBar
         onSelectAll={() => selectedIds.size === tasks.length ? setSelectedIds(new Set()) : setSelectedIds(new Set(tasks.map((t) => t.id)))}
         onRetry={() => {}}
-        onDelete={() => { const ids = Array.from(selectedIds); DeleteTasks(ids).catch(() => {}); setTasks((p) => p.filter((t) => !selectedIds.has(t.id))); setSelectedIds(new Set()); }}
+        onDelete={() => { const ids = Array.from(selectedIds); DeleteTasks(ids).then(() => { toast.success('Đã xóa'); }).catch((e) => { toast.error('Lỗi xóa: ' + e); }); setTasks((p) => p.filter((t) => !selectedIds.has(t.id))); setSelectedIds(new Set()); }}
         onDownloadAll={() => {}}
         onDownloadSelected={() => {}}
         allSelected={tasks.length > 0 && selectedIds.size === tasks.length}
@@ -259,18 +300,20 @@ export default function ImageToVideo() {
           onSelectAll={() => selectedIds.size === tasks.length ? setSelectedIds(new Set()) : setSelectedIds(new Set(tasks.map((t) => t.id)))}
           onPreview={setPreviewTaskId}
           onRetry={() => {}}
-          onDelete={(id) => { DeleteTasks([id]).catch(() => {}); setTasks((p) => p.filter((t) => t.id !== id)); }}
+          onDelete={(id) => { DeleteTasks([id]).then(() => { toast.success('Đã xóa'); }).catch((e) => { toast.error('Lỗi xóa: ' + e); }); setTasks((p) => p.filter((t) => t.id !== id)); }}
         />
       </div>
       <PreviewGallery outputs={previewOutputs} onDownload={() => {}} />
-      <LogPanel />
+      <LogPanel taskIds={tasks.map(t => t.id)} />
     </div>
   );
 
   const dropdowns = [
     { label: 'Khung hình', value: aspectRatio, options: [{ value: '16:9', label: '16:9 (Ngang)' }, { value: '9:16', label: '9:16 (Dọc)' }], onChange: setAspectRatio },
-    { label: 'Thời lượng', value: duration, options: [{ value: '5s', label: '5 giây' }, { value: '6s', label: '6 giây' }, { value: '8s', label: '8 giây' }], onChange: setDuration },
-    { label: 'Model', value: model, options: [{ value: 'veo-3.1-fast', label: 'Veo 3.1 - Fast' }, { value: 'veo-3.1-quality', label: 'Veo 3.1 - Quality' }], onChange: setModel },
+    { label: 'Thời lượng', value: duration, options: [{ value: '4s', label: '4 giây' }, { value: '6s', label: '6 giây' }, { value: '8s', label: '8 giây' }], onChange: setDuration },
+    { label: 'Phân giải', value: resolution, options: [{ value: '720p', label: '720p' }, { value: '1080p', label: '1080p' }, { value: '4k', label: '4K' }], onChange: setResolution },
+    { label: 'Số lượng', value: 'x1', options: [{ value: 'x1', label: 'x1' }, { value: 'x2', label: 'x2' }, { value: 'x3', label: 'x3' }, { value: 'x4', label: 'x4' }], onChange: () => {} },
+    { label: 'Model', value: model, options: [{ value: 'veo-3.1-fast', label: 'Veo 3.1 - Fast' }, { value: 'veo-3.1-fast-lp', label: 'Veo 3.1 - Fast [Lower Priority]' }, { value: 'veo-3.1-quality', label: 'Veo 3.1 - Quality' }], onChange: setModel },
   ];
 
   return (

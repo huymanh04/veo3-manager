@@ -8,7 +8,7 @@ import (
 	"veo3-manager/internal/browser"
 )
 
-const labsVideoURL = "https://labs.google.com/fx/tools/video-fx"
+const labsVideoURL = "https://labs.google/fx/tools/flow"
 
 // TextToVideoConfig holds configuration for text-to-video generation.
 type TextToVideoConfig struct {

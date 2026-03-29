@@ -26,9 +26,10 @@ type FlowConfig struct {
 	AspectRatio string // "16:9" or "9:16"
 	MediaType   string // "video" or "image"
 	VideoCount  string // "x1", "x2", "x3", "x4"
-	Model       string // "veo-3.1-fast" or "veo-3.1-quality"
+	Model       string // "veo-3.1-fast", "veo-3.1-fast-lp", "veo-3.1-quality"
 	SubTab      string // "ingredients" (text2video, single image) or "frames" (start+end frame)
-	Duration    string // "5s", "6s", "8s" — thời lượng video
+	Duration    string // "4s", "6s", "8s" — thời lượng video
+	Resolution  string // "720p", "1080p", "4k"
 	ImagePath   string // đường dẫn ảnh cho single image / start frame
 	EndImage    string // đường dẫn ảnh end frame (cho start+end mode)
 }
@@ -122,7 +123,7 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 
 	fg.log("Mở trang Flow...")
 	// Dùng stealth page — Google detect bot automation, cần bypass
-	page, err := browser.NewStealthPage(fg.browser, "https://labs.google/fx/tools/video-fx")
+	page, err := browser.NewStealthPage(fg.browser, "https://labs.google/fx/tools/flow")
 	if err != nil {
 		return nil, fmt.Errorf("không mở được trang Flow: %w", err)
 	}
@@ -179,112 +180,163 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 	// ═══ 3. Chọn config TRƯỚC khi nhập prompt ═══
 	fg.log("Chọn config...")
 
-	// Mở config dropdown — button có aria-haspopup="menu" chứa text "crop_"
-	page.MustEval(`() => {
-		const btns = document.querySelectorAll('button[aria-haspopup="menu"]');
-		for (const b of btns) {
-			if (b.textContent.includes('crop_')) { b.click(); return true; }
-		}
-		// Fallback: button lớn ở bottom bar
-		const allBtns = document.querySelectorAll('button');
-		for (const b of allBtns) {
-			const r = b.getBoundingClientRect();
-			if (r.y > 700 && r.width > 60) {
-				const t = b.textContent || '';
-				if (!t.includes('add_2') && !t.includes('arrow_forward')) {
-					b.click(); return true;
-				}
+	// Helper: click tab bằng Rod CDP (không dùng JS .click())
+	clickTab := func(keyword, desc string) {
+		tabs, _ := page.Elements(`[role="tab"]`)
+		for _, tab := range tabs {
+			text, _ := tab.Text()
+			if strings.Contains(strings.ToLower(text), strings.ToLower(keyword)) {
+				tab.MustClick()
+				fg.log(fmt.Sprintf("  Clicked %s ✓", desc))
+				time.Sleep(800 * time.Millisecond)
+				return
 			}
 		}
-		return false;
-	}`)
+		fg.log(fmt.Sprintf("  ⚠ Không tìm thấy tab '%s'", desc))
+	}
+
+	// Mở config panel — click button chứa crop_
+	cfgBtns, _ := page.Elements(`button`)
+	for _, btn := range cfgBtns {
+		text, _ := btn.Text()
+		if strings.Contains(text, "crop_") && strings.Contains(text, "x") {
+			btn.MustClick()
+			fg.log("Config panel opened ✓")
+			break
+		}
+	}
 	time.Sleep(2 * time.Second)
 
-	// Chọn Aspect Ratio — dùng role="tab" với data-state
-	aspectMap := map[string]string{"16:9": "16:9", "9:16": "9:16", "1:1": "1:1"}
-	targetAspect := aspectMap[config.AspectRatio]
-	if targetAspect == "" {
-		targetAspect = "16:9"
+	// ═══ Chọn Media Type: Image hoặc Video ═══
+	mediaTarget := config.MediaType
+	if mediaTarget == "" {
+		mediaTarget = "video"
 	}
-	page.MustEval(fmt.Sprintf(`() => {
-		// Tìm tab aspect ratio
-		const tabs = document.querySelectorAll('[role="tab"]');
-		for (const tab of tabs) {
-			const text = tab.textContent.trim();
-			if (text.includes('%s') || text.includes('crop_landscape') || text.includes('crop_portrait')) {
-				// Match by aspect text
-				if (text.includes('%s')) { tab.click(); return true; }
-			}
+	fg.log(fmt.Sprintf("Chọn tab: %s...", mediaTarget))
+	clickTab(mediaTarget, mediaTarget)
+
+	// ═══ Chọn Sub-tab (Video only): Frames hoặc Ingredients ═══
+	if mediaTarget == "video" {
+		subTab := config.SubTab
+		if subTab == "" {
+			subTab = "ingredients"
 		}
-		return false;
-	}`, targetAspect, targetAspect))
+		fg.log(fmt.Sprintf("Chọn sub-tab: %s...", subTab))
+		clickTab(subTab, subTab)
+	}
+
+	// ═══ Chọn Aspect Ratio ═══
+	targetAspect := config.AspectRatio
+	if targetAspect == "" {
+		if mediaTarget == "image" {
+			targetAspect = "1:1"
+		} else {
+			targetAspect = "16:9"
+		}
+	}
+	fg.log(fmt.Sprintf("Chọn aspect ratio: %s...", targetAspect))
+	clickTab(targetAspect, targetAspect)
+
+	// ═══ Chọn Count ═══
+	fg.log(fmt.Sprintf("Chọn count: %s...", config.VideoCount))
+	countTabs, _ := page.Elements(`[role="tab"]`)
+	for _, tab := range countTabs {
+		text, _ := tab.Text()
+		text = strings.TrimSpace(text)
+		if text == config.VideoCount {
+			tab.MustClick()
+			fg.log(fmt.Sprintf("  Clicked %s ✓", config.VideoCount))
+			break
+		}
+	}
 	time.Sleep(500 * time.Millisecond)
 
-	// Chọn Video Count — dùng role="tab"
-	page.MustEval(fmt.Sprintf(`() => {
-		const tabs = document.querySelectorAll('[role="tab"]');
-		for (const tab of tabs) {
-			const text = tab.textContent.trim();
-			if (text === '%s' || text === '%s'.replace('x', '')) {
-				tab.click(); return true;
-			}
+	// ═══ Model ═══
+	// Google Flow có 3 model: "Veo 3.1 - Fast", "Veo 3.1 - Fast [Lower Priority]", "Veo 3.1 - Quality"
+	// Click dropdown rồi chọn model, mặc định chọn model đầu tiên nếu không tìm thấy
+	modelMap := map[string]string{
+		"veo-3.1-fast":     "Fast",
+		"veo-3.1-fast-lp":  "Lower Priority",
+		"veo-3.1-quality":  "Quality",
+		"nano-banana-pro":  "Nano Banana Pro",
+		"nano-banana-2":    "Nano Banana 2",
+		"imagen-4":         "Imagen 4",
+	}
+	modelKeyword := modelMap[config.Model]
+	if modelKeyword == "" {
+		if config.MediaType == "image" {
+			modelKeyword = "Nano Banana Pro"
+		} else {
+			modelKeyword = "Fast"
 		}
-		return false;
-	}`, config.VideoCount, config.VideoCount))
-	time.Sleep(500 * time.Millisecond)
+	}
+	fg.log(fmt.Sprintf("Chọn model: %s (%s)...", config.Model, modelKeyword))
 
-	// Chọn Model — mở sub-dropdown rồi click menuitem
-	if config.Model == "veo-3.1-quality" {
-		page.MustEval(`() => {
-			// Click menuitem chứa "Quality"
-			const items = document.querySelectorAll('[role="menuitem"]');
-			for (const item of items) {
-				if (item.textContent.includes('Quality')) { item.click(); return true; }
-			}
-			// Fallback: button chứa "Quality"
-			const btns = document.querySelectorAll('button');
-			for (const b of btns) {
-				if (b.textContent.includes('Quality') && b.getBoundingClientRect().width > 50) {
-					b.click(); return true;
-				}
-			}
-			return false;
-		}`)
-	} else {
-		page.MustEval(`() => {
-			const items = document.querySelectorAll('[role="menuitem"]');
-			for (const item of items) {
-				if (item.textContent.includes('Fast') && !item.textContent.includes('Lower')) {
-					item.click(); return true;
-				}
-			}
-			return false;
-		}`)
+	// Mở model dropdown bằng Rod Click
+	allBtns, _ := page.Elements(`button`)
+	for _, btn := range allBtns {
+		text, _ := btn.Text()
+		if strings.Contains(text, "arrow_drop_down") && (strings.Contains(text, "Veo") || strings.Contains(text, "Banana") || strings.Contains(text, "Imagen")) {
+			btn.MustClick()
+			fg.log("  Model dropdown opened ✓")
+			break
+		}
 	}
 	time.Sleep(1 * time.Second)
 
-	// Chọn Duration — tìm tab/button chứa "5s", "6s", "8s"
+	// Chọn model từ dropdown menu bằng Rod Click
+	menuItems, _ := page.Elements(`[role="menuitem"], [role="option"]`)
+	clicked := false
+	for _, item := range menuItems {
+		text, _ := item.Text()
+		if strings.Contains(text, modelKeyword) {
+			item.MustClick()
+			fg.log(fmt.Sprintf("  Clicked model: %s ✓", modelKeyword))
+			clicked = true
+			break
+		}
+	}
+	if !clicked && len(menuItems) > 0 {
+		menuItems[0].MustClick()
+		fg.log("  Clicked first model (fallback) ✓")
+	}
+	time.Sleep(500 * time.Millisecond)
+
+	// ═══ Chọn Duration — 4s, 6s, 8s ═══
 	if config.Duration != "" {
-		durationVal := strings.TrimSuffix(config.Duration, "s") // "5", "6", "8"
+		durationVal := strings.TrimSuffix(config.Duration, "s") // "4", "6", "8"
+		fg.log(fmt.Sprintf("Chọn duration: %ss...", durationVal))
 		page.MustEval(fmt.Sprintf(`() => {
-			const tabs = document.querySelectorAll('[role="tab"]');
+			const tabs = document.querySelectorAll('[role="tab"], button');
 			for (const tab of tabs) {
 				const text = tab.textContent.trim();
 				if (text === '%ss' || text === '%s s' || text === '%s') {
-					tab.click(); return 'tab';
+					tab.click(); return true;
 				}
 			}
-			const btns = document.querySelectorAll('button');
-			for (const b of btns) {
-				const text = b.textContent.trim();
-				if (text === '%ss' || text === '%s s' || text === '%s') {
-					b.click(); return 'btn';
-				}
-			}
-			return 'not_found';
-		}`, durationVal, durationVal, durationVal, durationVal, durationVal, durationVal))
+			return false;
+		}`, durationVal, durationVal, durationVal))
 		time.Sleep(500 * time.Millisecond)
-		fg.log(fmt.Sprintf("Duration: %s ✓", config.Duration))
+	}
+
+	// ═══ Chọn Resolution — 720p, 1080p, 4K ═══
+	if config.Resolution != "" {
+		resLabel := config.Resolution
+		if resLabel == "4k" {
+			resLabel = "4K"
+		}
+		fg.log(fmt.Sprintf("Chọn resolution: %s...", resLabel))
+		page.MustEval(fmt.Sprintf(`() => {
+			const tabs = document.querySelectorAll('[role="tab"], button');
+			for (const tab of tabs) {
+				const text = tab.textContent.trim();
+				if (text.includes('%s')) {
+					tab.click(); return true;
+				}
+			}
+			return false;
+		}`, resLabel))
+		time.Sleep(500 * time.Millisecond)
 	}
 
 	// Đóng config panel — Escape
@@ -296,10 +348,59 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 	proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: 640, Y: 400, Button: proto.InputMouseButtonLeft, ClickCount: 1}.Call(page)
 	time.Sleep(500 * time.Millisecond)
 
-	fg.log(fmt.Sprintf("Config: %s | %s | %s | %s ✓", config.AspectRatio, config.VideoCount, config.Model, config.Duration))
+	fg.log(fmt.Sprintf("Config: %s | %s | %s | %s | %s ✓", config.AspectRatio, config.VideoCount, config.Model, config.Duration, config.Resolution))
 
-	// ═══ 4. Upload ảnh nếu có (Single Image / Start+End Frame) ═══
-	if config.ImagePath != "" {
+	// ═══ 4. Upload ảnh tham chiếu (Image mode) hoặc Start frame (Video mode) ═══
+	if config.ImagePath != "" && config.MediaType == "image" {
+		// Image mode: upload ảnh → click add_2 button → chọn ảnh từ dialog
+		fg.log("Upload ảnh tham chiếu: " + config.ImagePath)
+		absRefPath, _ := filepath.Abs(config.ImagePath)
+
+		// Upload file
+		refInputs, _ := page.Elements("input[type='file']")
+		if len(refInputs) > 0 {
+			refInputs[0].SetFiles([]string{absRefPath})
+			fg.log("Đợi upload...")
+			time.Sleep(10 * time.Second)
+		}
+
+		// Click nút add_2 (Tạo) để mở dialog chọn ảnh
+		fg.log("Click nút add_2 (Tạo)...")
+		addBtn, addErr := page.Timeout(5 * time.Second).Element(`button[aria-haspopup="dialog"]`)
+		if addErr == nil {
+			addBtn.MustClick()
+			time.Sleep(3 * time.Second)
+		}
+
+		// Đợi ảnh xuất hiện trong dialog
+		for wait := 0; wait < 15; wait++ {
+			time.Sleep(2 * time.Second)
+			ready := page.MustEval(`() => {
+				const list = document.querySelector('[data-testid="virtuoso-item-list"]');
+				if (!list) return false;
+				const img = list.querySelector('[data-index] img');
+				return img && img.complete && img.naturalWidth > 0;
+			}`).Bool()
+			if ready {
+				fg.log(fmt.Sprintf("Ảnh xuất hiện (%ds) ✓", (wait+1)*2))
+				break
+			}
+		}
+
+		// Click ảnh theo tên file
+		refFileName := filepath.Base(absRefPath)
+		refImgEl, refErr := page.Timeout(5 * time.Second).Element(
+			fmt.Sprintf(`[data-testid="virtuoso-item-list"] img[alt="%s"]`, refFileName),
+		)
+		if refErr != nil {
+			refImgEl, refErr = page.Timeout(3 * time.Second).Element(`[data-testid="virtuoso-item-list"] [data-index="0"] img`)
+		}
+		if refErr == nil {
+			refImgEl.MustClick()
+			time.Sleep(2 * time.Second)
+			fg.log(fmt.Sprintf("Ảnh tham chiếu '%s' đã chọn ✓", refFileName))
+		}
+	} else if config.ImagePath != "" {
 		fg.log("Upload ảnh: " + config.ImagePath)
 		absImgPath, _ := filepath.Abs(config.ImagePath)
 
@@ -491,7 +592,11 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 
 	for i, url := range result.VideoURLs {
 		fg.log(fmt.Sprintf("URL[%d]: %s", i, url))
-		fn := fmt.Sprintf("task_%d_%d.mp4", taskID, i)
+		ext := ".mp4"
+		if strings.Contains(url, "image") || strings.Contains(config.MediaType, "image") || (!strings.Contains(url, "video") && !strings.Contains(url, ".mp4")) {
+			ext = ".png"
+		}
+		fn := fmt.Sprintf("task_%d_%d%s", taskID, i, ext)
 		fp, _ := filepath.Abs(filepath.Join(fg.outputDir, fn))
 
 		if strings.HasPrefix(url, "blob:") {
@@ -499,34 +604,38 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 			continue
 		}
 
-		// Mở URL trong tab mới (browser có cookies) → tự redirect → lấy final URL
-		fg.log("Mở tab mới để lấy redirect URL...")
-		dlPage, dlErr := fg.browser.Page(proto.TargetCreateTarget{URL: url})
-		if dlErr != nil {
-			fg.logWarn(fmt.Sprintf("Không mở được tab: %v", dlErr))
-			continue
-		}
-
-		// Đợi redirect hoàn tất (tối đa 15s)
-		time.Sleep(5 * time.Second)
 		var finalURL string
-		for wait := 0; wait < 3; wait++ {
-			dlInfo, _ := dlPage.Info()
-			if dlInfo != nil {
-				finalURL = dlInfo.URL
-				fg.log(fmt.Sprintf("Redirect URL: %s", trunc(finalURL, 100)))
-				// Nếu URL đã đổi (không còn là URL gốc) → redirect xong
-				if finalURL != url && finalURL != "about:blank" && strings.Contains(finalURL, "storage.googleapis.com") {
-					break
-				}
+
+		// Nếu URL đã là storage.googleapis.com → download trực tiếp (ảnh)
+		if strings.Contains(url, "storage.googleapis.com") {
+			finalURL = url
+			fg.log("URL đã là GCS — download trực tiếp")
+		} else {
+			// Mở URL trong tab mới (browser có cookies) → tự redirect → lấy final URL
+			fg.log("Mở tab mới để lấy redirect URL...")
+			dlPage, dlErr := fg.browser.Page(proto.TargetCreateTarget{URL: url})
+			if dlErr != nil {
+				fg.logWarn(fmt.Sprintf("Không mở được tab: %v", dlErr))
+				continue
 			}
-			time.Sleep(3 * time.Second)
+
+			// Đợi redirect hoàn tất (tối đa 15s)
+			time.Sleep(5 * time.Second)
+			for wait := 0; wait < 3; wait++ {
+				dlInfo, _ := dlPage.Info()
+				if dlInfo != nil {
+					finalURL = dlInfo.URL
+					fg.log(fmt.Sprintf("Redirect URL: %s", trunc(finalURL, 100)))
+					if finalURL != url && finalURL != "about:blank" && strings.Contains(finalURL, "storage.googleapis.com") {
+						break
+					}
+				}
+				time.Sleep(3 * time.Second)
+			}
+			rod.Try(func() { dlPage.MustClose() })
 		}
 
-		// Đóng tab download
-		rod.Try(func() { dlPage.MustClose() })
-
-		if finalURL == "" || finalURL == url || finalURL == "about:blank" {
+		if finalURL == "" || finalURL == "about:blank" {
 			fg.logWarn("Không lấy được redirect URL")
 			continue
 		}
@@ -598,6 +707,16 @@ func (fg *FlowGenerator) pollForResult(page *rod.Page, timeout, interval time.Du
 			// 3. Detect googleusercontent video/image URLs
 			document.querySelectorAll('video[src*="googleusercontent"], source[src*="googleusercontent"]').forEach(el => {
 				if (el.src?.startsWith('http')) result.videos.push(el.src);
+			});
+
+			// 3b. Detect generated images (for Image mode)
+			document.querySelectorAll('img[src*="googleusercontent"], img[src*="storage.googleapis"]').forEach(el => {
+				const src = el.src;
+				const r = el.getBoundingClientRect();
+				// Ảnh lớn (> 100px) mới là ảnh generated, bỏ thumbnails nhỏ
+				if (src?.startsWith('http') && r.width > 100 && r.height > 100) {
+					result.videos.push(src);
+				}
 			});
 
 			// 4. Check captured fetch responses cho video URLs + status
@@ -766,9 +885,69 @@ func (fg *FlowGenerator) dumpPage(page *rod.Page, name string) {
 	})
 }
 
-// downloadFile tải video — dùng browser page để download (có cookies/auth).
-// Tạo link download tạm trên trang rồi trigger click.
-// (downloadFile removed — download inline trong GenerateVideo dùng page.Eval fetch)
+// pollAndDownload polls for result and downloads videos. Used by image_to_video.go.
+func (fg *FlowGenerator) pollAndDownload(page *rod.Page, taskID int64) (*FlowResult, error) {
+	fg.log("Đợi video (poll 10s, timeout 5 phút, auto-retry 3 lần)...")
+	time.Sleep(5 * time.Second)
+
+	result, err := fg.pollForResult(page, 5*time.Minute, 10*time.Second, 3)
+	if err != nil {
+		return nil, err
+	}
+
+	fg.log(fmt.Sprintf("Tải %d video...", len(result.VideoURLs)))
+	os.MkdirAll(fg.outputDir, 0755)
+
+	for i, url := range result.VideoURLs {
+		fn := fmt.Sprintf("task_%d_%d.mp4", taskID, i)
+		fp, _ := filepath.Abs(filepath.Join(fg.outputDir, fn))
+
+		if strings.HasPrefix(url, "blob:") {
+			continue
+		}
+
+		dlPage, dlErr := fg.browser.Page(proto.TargetCreateTarget{URL: url})
+		if dlErr != nil {
+			continue
+		}
+
+		time.Sleep(5 * time.Second)
+		var finalURL string
+		for wait := 0; wait < 3; wait++ {
+			dlInfo, _ := dlPage.Info()
+			if dlInfo != nil {
+				finalURL = dlInfo.URL
+				if finalURL != url && finalURL != "about:blank" && strings.Contains(finalURL, "storage.googleapis.com") {
+					break
+				}
+			}
+			time.Sleep(3 * time.Second)
+		}
+		rod.Try(func() { dlPage.MustClose() })
+
+		if finalURL == "" || finalURL == url || finalURL == "about:blank" {
+			continue
+		}
+
+		resp, httpErr := http.Get(finalURL)
+		if httpErr != nil {
+			continue
+		}
+		defer resp.Body.Close()
+
+		f, fErr := os.Create(fp)
+		if fErr != nil {
+			continue
+		}
+		n, _ := io.Copy(f, resp.Body)
+		f.Close()
+
+		result.FilePaths = append(result.FilePaths, fp)
+		fg.logOK(fmt.Sprintf("Đã tải: %s (%.1f MB)", fn, float64(n)/(1024*1024)))
+	}
+
+	return result, nil
+}
 
 func trunc(s string, max int) string {
 	if len(s) <= max {

@@ -4,6 +4,12 @@ import type { Task } from '../../stores/useTaskStore';
 import { Checkbox } from '../ui/Checkbox';
 import { StatusBadge } from './StatusBadge';
 
+function localFileUrl(path: string): string {
+  if (!path) return '';
+  if (path.startsWith('/localfile/')) return path;
+  return '/localfile/' + path.replace(/\\/g, '/');
+}
+
 interface TaskTableProps {
   tasks: Task[];
   selectedIds: Set<number>;
@@ -116,16 +122,23 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                     }}
                   >
                     {task.outputs.length > 0 ? (
-                      <video
-                        src={task.outputs[0].filePath}
-                        muted
-                        preload="metadata"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        onLoadedData={(e) => {
-                          // Seek to 1s to get a thumbnail frame
-                          (e.target as HTMLVideoElement).currentTime = 1;
-                        }}
-                      />
+                      task.outputs[0].fileType === 'image' || task.outputs[0].filePath.endsWith('.png') || task.outputs[0].filePath.endsWith('.jpg') ? (
+                        <img
+                          src={localFileUrl(task.outputs[0].filePath)}
+                          alt=""
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <video
+                          src={localFileUrl(task.outputs[0].filePath)}
+                          muted
+                          preload="metadata"
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          onLoadedData={(e) => {
+                            (e.target as HTMLVideoElement).currentTime = 1;
+                          }}
+                        />
+                      )
                     ) : (
                       <Film size={16} style={{ color: 'var(--text-muted)' }} />
                     )}

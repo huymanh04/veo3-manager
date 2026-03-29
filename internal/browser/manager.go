@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
-	"github.com/go-rod/stealth"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -209,12 +208,13 @@ func (bm *BrowserManager) Launch() error {
 	killChromeOnPort(port)
 	time.Sleep(1 * time.Second)
 
-	// ═══ Launch Chrome — flag tối thiểu + anti-detect ═══
+	// ═══ Launch Chrome — flag tối thiểu, KHÔNG dùng flag automation nào ═══
+	// QUAN TRỌNG: --disable-blink-features=AutomationControlled là flag nổi tiếng
+	// mà Google detect được. Thay vào đó dùng CDP command sau khi connect.
 	args := []string{
 		fmt.Sprintf("--remote-debugging-port=%d", port),
 		fmt.Sprintf("--user-data-dir=%s", profilePath),
 		"--profile-directory=Default",
-		"--disable-blink-features=AutomationControlled",
 	}
 
 	fmt.Printf("[browser] Chrome: %s\n", chromePath)
@@ -279,6 +279,24 @@ func (bm *BrowserManager) Launch() error {
 		return fmt.Errorf("không connect được rod: %w", err)
 	}
 
+	// ═══ Remove cdc_ variables & disable webdriver via CDP ═══
+	// go-rod inject "cdc_" prefixed vars vào mọi page — Google detect pattern này
+	// Dùng Page.addScriptToEvaluateOnNewDocument để xóa trước mọi script
+	pages, _ := browser.Pages()
+	for _, p := range pages {
+		p.EvalOnNewDocument(`() => {
+			// Xóa cdc_ variables (go-rod inject)
+			for (const key of Object.keys(document)) {
+				if (key.startsWith('cdc_') || key.startsWith('$cdc_')) {
+					delete document[key];
+				}
+			}
+			// Đảm bảo webdriver = undefined
+			Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+			delete Object.getPrototypeOf(navigator).webdriver;
+		}`)
+	}
+
 	bm.browser = browser
 	bm.setStatus("connected")
 	return nil
@@ -327,7 +345,8 @@ func (bm *BrowserManager) IsConnected() bool {
 	return bm.status == "connected"
 }
 
-// NewStealthPage creates a new page with stealth patches and navigates to the URL.
+// NewStealthPage creates a new page with anti-detect and navigates to the URL.
+// Dùng antiDetectFull thay vì go-rod/stealth (đã bị Google fingerprint).
 func (bm *BrowserManager) NewStealthPage(url string) (*rod.Page, error) {
 	bm.mu.Lock()
 	b := bm.browser
@@ -337,18 +356,5 @@ func (bm *BrowserManager) NewStealthPage(url string) (*rod.Page, error) {
 		return nil, fmt.Errorf("browser not connected")
 	}
 
-	page, err := stealth.Page(b)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create stealth page: %w", err)
-	}
-
-	if err := page.Navigate(url); err != nil {
-		return nil, fmt.Errorf("failed to navigate to %s: %w", url, err)
-	}
-
-	if err := page.WaitLoad(); err != nil {
-		return nil, fmt.Errorf("failed to wait for page load: %w", err)
-	}
-
-	return page, nil
+	return NewStealthPage(b, url)
 }

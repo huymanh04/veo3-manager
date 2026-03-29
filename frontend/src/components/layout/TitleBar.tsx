@@ -4,35 +4,11 @@ import { useAppStore } from '../../stores/useAppStore';
 import { useSettingsStore } from '../../stores/useSettingsStore';
 import { callBinding } from '../../lib/wails';
 import { FindChrome, GetAppInfo } from '../../../wailsjs/go/main/App';
-
-let WindowMinimise: (() => void) | null = null;
-let WindowToggleMaximise: (() => void) | null = null;
-let Quit: (() => void) | null = null;
-
-// Dynamic import để tránh lỗi khi Wails runtime chưa sẵn sàng
-try {
-  const wailsRuntime = (window as any).runtime;
-  if (wailsRuntime) {
-    WindowMinimise = wailsRuntime.WindowMinimise;
-    WindowToggleMaximise = wailsRuntime.WindowToggleMaximise;
-    Quit = wailsRuntime.Quit;
-  }
-} catch {
-  // dev mode
-}
-
-// Fallback: dùng go bindings nếu window.runtime không có
-if (!Quit) {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const rt = require('../../../wailsjs/runtime/runtime');
-    WindowMinimise = rt.WindowMinimise;
-    WindowToggleMaximise = rt.WindowToggleMaximise;
-    Quit = rt.Quit;
-  } catch {
-    // dev mode
-  }
-}
+import {
+  WindowMinimise,
+  WindowToggleMaximise,
+  Quit,
+} from '../../../wailsjs/runtime/runtime';
 
 export default function TitleBar() {
   const { sidebarOpen, toggleSidebar } = useAppStore();

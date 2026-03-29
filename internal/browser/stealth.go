@@ -3,26 +3,23 @@ package browser
 import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
-	"github.com/go-rod/stealth"
 )
 
 // NewStealthPage creates a page with full anti-detection (GPM/GoLogin level).
-// Dùng EvalOnNewDocument để inject JS TRƯỚC mọi script trên trang (kể cả reCAPTCHA).
+// KHÔNG dùng go-rod/stealth vì library đó đã bị Google fingerprint.
+// Chỉ dùng antiDetectFull qua EvalOnNewDocument — inject TRƯỚC mọi script trên trang.
 func NewStealthPage(b *rod.Browser, url string) (*rod.Page, error) {
-	// go-rod/stealth patches: navigator.webdriver, chrome.runtime, permissions, iframe contentWindow, etc.
-	page, err := stealth.Page(b)
+	// Tạo page mới KHÔNG qua stealth.Page() — tránh double-patch bị detect
+	page, err := b.Page(proto.TargetCreateTarget{})
 	if err != nil {
 		return nil, err
 	}
 
-	// Inject antiDetect vào mọi document mới (bao gồm iframe) — chạy TRƯỚC tất cả JS trên trang
+	// Inject antiDetect TRƯỚC khi navigate (chạy trước mọi JS trên trang, kể cả iframe)
 	_, err = page.EvalOnNewDocument(antiDetectFull)
 	if err != nil {
 		return nil, err
 	}
-
-	// Cũng inject ngay cho document hiện tại
-	page.Eval(antiDetectFull)
 
 	if url != "" {
 		if err := page.Navigate(url); err != nil {
@@ -67,6 +64,24 @@ func ApplyStealth(page *rod.Page) error {
 // antiDetectFull — full anti-detect script level GPM/GoLogin.
 // Override mọi thứ mà bot detector check.
 const antiDetectFull = `() => {
+	// ═══════════════════════════════════════
+	// 0. XÓA CDC_ VARIABLES (go-rod fingerprint)
+	// ═══════════════════════════════════════
+	// go-rod inject cdc_//$cdc_ prefixed variables — Google detect pattern này
+	try {
+		for (const key of Object.keys(document)) {
+			if (key.startsWith('cdc_') || key.startsWith('$cdc_')) {
+				delete document[key];
+			}
+		}
+		// Cũng xóa trên window
+		for (const key of Object.keys(window)) {
+			if (key.startsWith('cdc_') || key.startsWith('$cdc_')) {
+				delete window[key];
+			}
+		}
+	} catch(e) {}
+
 	// ═══════════════════════════════════════
 	// 1. NAVIGATOR OVERRIDES
 	// ═══════════════════════════════════════
@@ -158,18 +173,23 @@ const antiDetectFull = `() => {
 	// ═══════════════════════════════════════
 	// 4. WEBGL FINGERPRINT
 	// ═══════════════════════════════════════
+	// WebGL vendor/renderer — phải match platform (Win32)
+	// Intel Iris OpenGL Engine = macOS, sẽ bị detect trên Windows!
+	// Dùng GPU phổ biến trên Windows
+	const glVendor = 'Google Inc. (Intel)';
+	const glRenderer = 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)';
+
 	const origGetParam = WebGLRenderingContext.prototype.getParameter;
 	WebGLRenderingContext.prototype.getParameter = function(param) {
-		if (param === 37445) return 'Intel Inc.';
-		if (param === 37446) return 'Intel Iris OpenGL Engine';
+		if (param === 37445) return glVendor;
+		if (param === 37446) return glRenderer;
 		return origGetParam.apply(this, arguments);
 	};
-	// WebGL2
 	if (typeof WebGL2RenderingContext !== 'undefined') {
 		const origGetParam2 = WebGL2RenderingContext.prototype.getParameter;
 		WebGL2RenderingContext.prototype.getParameter = function(param) {
-			if (param === 37445) return 'Intel Inc.';
-			if (param === 37446) return 'Intel Iris OpenGL Engine';
+			if (param === 37445) return glVendor;
+			if (param === 37446) return glRenderer;
 			return origGetParam2.apply(this, arguments);
 		};
 	}
@@ -338,6 +358,27 @@ const antiDetectFull = `() => {
 	// 12. DATE/TIMEZONE
 	// ═══════════════════════════════════════
 	// Giữ timezone thật — không fake (fake timezone dễ bị detect)
+
+	// ═══════════════════════════════════════
+	// 13. PERIODIC CDC_ CLEANUP
+	// ═══════════════════════════════════════
+	// go-rod có thể inject cdc_ variables SAU page load → cleanup định kỳ
+	const cdcCleanup = () => {
+		try {
+			for (const key of Object.keys(document)) {
+				if (key.startsWith('cdc_') || key.startsWith('$cdc_')) delete document[key];
+			}
+			for (const key of Object.keys(window)) {
+				if (key.startsWith('cdc_') || key.startsWith('$cdc_')) delete window[key];
+			}
+		} catch(e) {}
+	};
+	// Chạy mỗi 500ms trong 10 giây đầu
+	let cdcCount = 0;
+	const cdcInterval = setInterval(() => {
+		cdcCleanup();
+		if (++cdcCount >= 20) clearInterval(cdcInterval);
+	}, 500);
 
 	return true;
 }`
