@@ -263,6 +263,30 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 	}
 	time.Sleep(1 * time.Second)
 
+	// Chọn Duration — tìm tab/button chứa "5s", "6s", "8s"
+	if config.Duration != "" {
+		durationVal := strings.TrimSuffix(config.Duration, "s") // "5", "6", "8"
+		page.MustEval(fmt.Sprintf(`() => {
+			const tabs = document.querySelectorAll('[role="tab"]');
+			for (const tab of tabs) {
+				const text = tab.textContent.trim();
+				if (text === '%ss' || text === '%s s' || text === '%s') {
+					tab.click(); return 'tab';
+				}
+			}
+			const btns = document.querySelectorAll('button');
+			for (const b of btns) {
+				const text = b.textContent.trim();
+				if (text === '%ss' || text === '%s s' || text === '%s') {
+					b.click(); return 'btn';
+				}
+			}
+			return 'not_found';
+		}`, durationVal, durationVal, durationVal, durationVal, durationVal, durationVal))
+		time.Sleep(500 * time.Millisecond)
+		fg.log(fmt.Sprintf("Duration: %s ✓", config.Duration))
+	}
+
 	// Đóng config panel — Escape
 	proto.InputDispatchKeyEvent{Type: proto.InputDispatchKeyEventTypeRawKeyDown, Key: "Escape", Code: "Escape", WindowsVirtualKeyCode: 27}.Call(page)
 	proto.InputDispatchKeyEvent{Type: proto.InputDispatchKeyEventTypeKeyUp, Key: "Escape", Code: "Escape", WindowsVirtualKeyCode: 27}.Call(page)
@@ -272,58 +296,107 @@ func (fg *FlowGenerator) GenerateVideo(prompt string, config FlowConfig, taskID 
 	proto.InputDispatchMouseEvent{Type: proto.InputDispatchMouseEventTypeMouseReleased, X: 640, Y: 400, Button: proto.InputMouseButtonLeft, ClickCount: 1}.Call(page)
 	time.Sleep(500 * time.Millisecond)
 
-	fg.log(fmt.Sprintf("Config: %s | %s | %s ✓", config.AspectRatio, config.VideoCount, config.Model))
+	fg.log(fmt.Sprintf("Config: %s | %s | %s | %s ✓", config.AspectRatio, config.VideoCount, config.Model, config.Duration))
 
 	// ═══ 4. Upload ảnh nếu có (Single Image / Start+End Frame) ═══
 	if config.ImagePath != "" {
 		fg.log("Upload ảnh: " + config.ImagePath)
 		absImgPath, _ := filepath.Abs(config.ImagePath)
 
-		// Bước 1: Set file vào input[type='file'][accept='image/*'] (ẩn trên trang)
-		fileInput, fileErr := page.Timeout(5 * time.Second).Element("input[type='file'][accept='image/*']")
+		// Bước 0: Click tab "Ingredients" / "Image" để hiện vùng upload
+		fg.log("Tìm tab Ingredients / Image...")
+		page.MustEval(`() => {
+			const tabs = document.querySelectorAll('[role="tab"], button');
+			for (const tab of tabs) {
+				const text = (tab.textContent || '').toLowerCase();
+				if (text.includes('ingredient') || text.includes('add_photo') || text.includes('photo_library')) {
+					tab.click(); return 'clicked_tab';
+				}
+			}
+			// Fallback: nút upload / add image
+			const btns = Array.from(document.querySelectorAll('button'));
+			for (const b of btns) {
+				const r = b.getBoundingClientRect();
+				const t = (b.textContent || '').toLowerCase();
+				if (r.width > 30 && r.width < 300 && r.y > 100 && r.y < 600) {
+					if (t.includes('upload') || t.includes('add image') || t.includes('add_photo')) {
+						b.click(); return 'clicked_upload_btn';
+					}
+				}
+			}
+			return 'not_found';
+		}`)
+		time.Sleep(2 * time.Second)
+
+		// Bước 1: Tìm input[type='file'] — thử nhiều selector
+		fileInput, fileErr := page.Timeout(5 * time.Second).Element("input[type='file']")
+		if fileErr != nil {
+			fileInput, fileErr = page.Timeout(3 * time.Second).Element("input[type='file'][accept='image/*']")
+		}
+		if fileErr != nil {
+			// Click nút upload để trigger file input ẩn
+			fg.log("Không thấy file input, thử click nút upload...")
+			page.MustEval(`() => {
+				const els = Array.from(document.querySelectorAll('button, [role="button"], label'));
+				for (const el of els) {
+					const r = el.getBoundingClientRect();
+					const t = (el.textContent || '').toLowerCase();
+					const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+					if (r.width > 20 && r.y > 50 && r.y < 650) {
+						if (t.includes('upload') || t.includes('add') || t.includes('browse') ||
+							aria.includes('upload') || aria.includes('add image') || aria.includes('add photo') ||
+							t.includes('file_upload') || t.includes('cloud_upload') || t.includes('add_photo')) {
+							el.click(); return 'clicked';
+						}
+					}
+				}
+				// Fallback: click drop zone
+				const zones = document.querySelectorAll('[class*="drop"], [class*="Drop"], [class*="upload"], [class*="Upload"]');
+				if (zones.length > 0) { zones[0].click(); return 'clicked_zone'; }
+				return 'not_found';
+			}`)
+			time.Sleep(2 * time.Second)
+			fileInput, fileErr = page.Timeout(5 * time.Second).Element("input[type='file']")
+			if fileErr != nil {
+				fileInput, fileErr = page.Timeout(3 * time.Second).Element("input[type='file'][accept='image/*']")
+			}
+		}
+
 		if fileErr == nil {
 			if err := fileInput.SetFiles([]string{absImgPath}); err != nil {
 				fg.logWarn(fmt.Sprintf("Upload ảnh lỗi: %v", err))
 			} else {
 				fg.log("Đang upload ảnh lên Google Flow...")
-				// Đợi ảnh upload xong (hiện trong asset list)
 				time.Sleep(5 * time.Second)
 
 				// Bước 2: Chọn ảnh vừa upload từ asset picker
-				// Ảnh mới upload sẽ là ảnh đầu tiên trong danh sách
 				fg.log("Chọn ảnh vừa upload...")
-				page.MustEval(`() => {
-					// Tìm ảnh trong asset grid — thường là img hoặc div có background-image
-					// Ảnh mới upload hiện đầu tiên
+				selectResult := page.MustEval(`() => {
+					// Ảnh trong asset grid
 					const imgs = document.querySelectorAll('[class*="asset"] img, [class*="Asset"] img, [class*="grid"] img, [class*="thumbnail"] img');
-					if (imgs.length > 0) {
-						imgs[0].click();
-						return 'clicked_img';
-					}
-					// Fallback: click div đầu tiên trong asset grid
+					if (imgs.length > 0) { imgs[0].click(); return 'clicked_img'; }
+					// Div trong asset grid
 					const items = document.querySelectorAll('[class*="asset-item"], [class*="AssetItem"], [class*="media-item"]');
-					if (items.length > 0) {
-						items[0].click();
-						return 'clicked_item';
-					}
-					// Fallback 2: click bất kỳ clickable element nào trong vùng asset
+					if (items.length > 0) { items[0].click(); return 'clicked_item'; }
+					// Ảnh tự chọn sẵn sau upload
+					const selected = document.querySelectorAll('[class*="selected"] img, [aria-selected="true"] img, [data-selected] img');
+					if (selected.length > 0) { return 'already_selected'; }
+					// Clickable element trong vùng asset
 					const clickables = document.querySelectorAll('[role="button"], [role="option"], [tabindex="0"]');
 					for (const el of clickables) {
 						const r = el.getBoundingClientRect();
-						// Asset area thường ở giữa page
 						if (r.y > 100 && r.y < 600 && r.width > 50 && r.height > 50) {
-							el.click();
-							return 'clicked_clickable';
+							el.click(); return 'clicked_clickable';
 						}
 					}
 					return 'not_found';
 				}`)
 				time.Sleep(2 * time.Second)
-				fg.logOK("Ảnh đã chọn!")
+				fg.logOK(fmt.Sprintf("Ảnh đã chọn! (%s)", selectResult.Str()))
 				fg.dumpPage(page, "after_image_select")
 			}
 		} else {
-			fg.logWarn("Không tìm thấy input[type='file'][accept='image/*']")
+			fg.logWarn("Không tìm thấy input[type='file'] sau nhiều lần thử")
 			fg.dumpPage(page, "no_file_input")
 		}
 	}

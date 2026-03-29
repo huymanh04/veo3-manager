@@ -21,7 +21,7 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  activePage: 'text-to-video',
+  activePage: 'dashboard',
   sidebarOpen: true,
   expandedMenus: { 'ai-image': true, 'image-to-video': true },
 
