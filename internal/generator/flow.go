@@ -1147,82 +1147,183 @@ func (fg *FlowGenerator) GenerateWithCharacters(prompt string, config FlowConfig
 		}
 	}
 
-	// Nhập prompt — xử lý @TenNhanVat
-	fg.log("Nhập prompt...")
-	el.MustClick()
-	time.Sleep(300 * time.Millisecond)
+	// Nhập prompt — parse {a}, {b} → @charName
+	fg.log("Nhập prompt — tìm lại ô prompt...")
+
+	// Tìm lại prompt element (el cũ có thể stale sau upload)
+	var promptEl *rod.Element
+	for attempt := 0; attempt < 5; attempt++ {
+		promptEl, err = page.Timeout(5 * time.Second).Element("[data-slate-editor='true']")
+		if err == nil {
+			break
+		}
+		fg.log(fmt.Sprintf("  Retry tìm prompt %d/5...", attempt+1))
+		time.Sleep(2 * time.Second)
+	}
+	if promptEl == nil {
+		page.MustClose()
+		return nil, fmt.Errorf("không tìm thấy ô prompt sau upload")
+	}
+
+	// Click và focus
+	promptEl.MustClick()
+	time.Sleep(500 * time.Millisecond)
 	page.MustEval(`() => {
 		const el = document.querySelector('[data-slate-editor="true"]');
 		if (el) { el.focus(); document.execCommand('selectAll', false, null); }
 	}`)
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	fg.log("Ô prompt đã focus ✓")
 
-	// Parse prompt: tách phần text và @mentions
-	// Ví dụ: "@NhanVat_A đang đi bộ" → gõ "@" → chờ dropdown → chọn "NhanVat_A" → gõ " đang đi bộ"
+	// Build varName → tên file gốc (dropdown dùng tên file gốc, không phải tên đặt)
+	varMap := map[string]string{}
+	for i := range charNames {
+		if i < len(imagePaths) {
+			varKey := string(rune('a' + i))
+			// Dùng tên file gốc (có đuôi) vì Google Flow hiển thị tên file gốc
+			varMap[varKey] = filepath.Base(imagePaths[i])
+		}
+	}
+
+	// Parse prompt: tìm {a}, {b}... → gõ @ + chọn từ dropdown
 	remaining := prompt
 	for len(remaining) > 0 {
-		atIdx := strings.Index(remaining, "@")
-		if atIdx < 0 {
-			// Không còn @mention, nhập text còn lại
-			el.MustInput(remaining)
+		braceIdx := strings.Index(remaining, "{")
+		if braceIdx < 0 {
+			// Nhập text còn lại bằng InsertText
+			proto.InputInsertText{Text: remaining}.Call(page)
+			fg.log(fmt.Sprintf("  Text: %s", trunc(remaining, 40)))
 			break
 		}
 
-		// Nhập text trước @
-		if atIdx > 0 {
-			el.MustInput(remaining[:atIdx])
+		// Nhập text trước {
+		if braceIdx > 0 {
+			proto.InputInsertText{Text: remaining[:braceIdx]}.Call(page)
+			fg.log(fmt.Sprintf("  Text: %s", trunc(remaining[:braceIdx], 40)))
 			time.Sleep(300 * time.Millisecond)
 		}
 
-		// Tìm tên nhân vật sau @
-		remaining = remaining[atIdx+1:]
-		// Lấy tên (đến space hoặc hết string)
-		spaceIdx := strings.IndexAny(remaining, " ,.\n\r\t")
-		var mention string
-		if spaceIdx < 0 {
-			mention = remaining
-			remaining = ""
-		} else {
-			mention = remaining[:spaceIdx]
-			remaining = remaining[spaceIdx:]
+		// Tìm closing }
+		remaining = remaining[braceIdx+1:]
+		closeIdx := strings.Index(remaining, "}")
+		if closeIdx < 0 {
+			// Không có }, nhập phần còn lại
+			proto.InputInsertText{Text: "{" + remaining}.Call(page)
+			break
 		}
 
-		fg.log(fmt.Sprintf("  Gõ @%s...", mention))
+		varName := remaining[:closeIdx]
+		remaining = remaining[closeIdx+1:]
 
-		// Gõ @ để trigger dropdown
-		el.MustInput("@")
-		time.Sleep(1 * time.Second)
+		// Tìm charName từ varMap
+		charName, found := varMap[varName]
+		if !found {
+			// Không tìm thấy, nhập raw text
+			proto.InputInsertText{Text: "{" + varName + "}"}.Call(page)
+			continue
+		}
 
-		// Gõ tên nhân vật để filter
-		el.MustInput(mention)
-		time.Sleep(1 * time.Second)
+		fg.log(fmt.Sprintf("  {%s} → @%s", varName, charName))
 
-		// Tìm và click option trong dropdown
-		page.MustEval(fmt.Sprintf(`() => {
-			// Tìm dropdown/popover/listbox chứa mention
-			const options = document.querySelectorAll('[role="option"], [role="menuitem"], [role="listbox"] > *, [data-radix-popper-content-wrapper] button, [data-radix-popper-content-wrapper] div[role="option"]');
-			for (const opt of options) {
-				const text = (opt.textContent || '').trim();
-				if (text.includes('%s')) {
-					opt.click();
-					return 'clicked: ' + text;
-				}
+		// Bước 1: Focus prompt rồi gõ @ = Shift+2 (giống phím thật)
+		page.MustEval(`() => {
+			const el = document.querySelector('[data-slate-editor="true"]');
+			if (el) el.focus();
+		}`)
+		time.Sleep(500 * time.Millisecond)
+
+		// Shift down
+		proto.InputDispatchKeyEvent{
+			Type: proto.InputDispatchKeyEventTypeRawKeyDown,
+			Key: "Shift", Code: "ShiftLeft",
+			WindowsVirtualKeyCode: 16, NativeVirtualKeyCode: 16,
+			Modifiers: 8, // shift
+		}.Call(page)
+		time.Sleep(50 * time.Millisecond)
+		// Press 2 (with shift = @)
+		proto.InputDispatchKeyEvent{
+			Type: proto.InputDispatchKeyEventTypeRawKeyDown,
+			Key: "@", Code: "Digit2",
+			WindowsVirtualKeyCode: 50, NativeVirtualKeyCode: 50,
+			Text: "@", UnmodifiedText: "2",
+			Modifiers: 8,
+		}.Call(page)
+		proto.InputDispatchKeyEvent{
+			Type: proto.InputDispatchKeyEventTypeChar,
+			Key: "@", Code: "Digit2",
+			Text: "@", UnmodifiedText: "2",
+			Modifiers: 8,
+		}.Call(page)
+		proto.InputDispatchKeyEvent{
+			Type: proto.InputDispatchKeyEventTypeKeyUp,
+			Key: "@", Code: "Digit2",
+			WindowsVirtualKeyCode: 50, NativeVirtualKeyCode: 50,
+			Modifiers: 8,
+		}.Call(page)
+		time.Sleep(50 * time.Millisecond)
+		// Shift up
+		proto.InputDispatchKeyEvent{
+			Type: proto.InputDispatchKeyEventTypeKeyUp,
+			Key: "Shift", Code: "ShiftLeft",
+			WindowsVirtualKeyCode: 16, NativeVirtualKeyCode: 16,
+		}.Call(page)
+
+		time.Sleep(2 * time.Second)
+		fg.log("  Đã gõ Shift+2 = @, đợi dropdown...")
+
+		// Bước 2: Đợi dropdown xuất hiện
+		for wait := 0; wait < 5; wait++ {
+			hasDropdown := page.MustEval(`() => {
+				const els = document.querySelectorAll('[role="option"], [role="listbox"], [data-radix-popper-content-wrapper]');
+				return els.length > 0;
+			}`).Bool()
+			if hasDropdown {
+				fg.log("  Dropdown xuất hiện ✓")
+				break
 			}
-			// Fallback: tìm bất kỳ popup item nào
-			const popups = document.querySelectorAll('[data-radix-popper-content-wrapper] *, [class*="mention"] *, [class*="dropdown"] *');
-			for (const el of popups) {
-				if (el.children.length === 0 && el.textContent?.includes('%s')) {
-					el.click();
-					return 'popup_click: ' + el.textContent;
-				}
+			time.Sleep(1 * time.Second)
+		}
+
+		// Bước 3: Click đúng tên asset trong dropdown
+		fg.log(fmt.Sprintf("  Click chọn '%s'...", charName))
+
+		// Click option trong dropdown bằng Rod Click
+		optionEls, _ := page.Elements(`[role="option"], [role="menuitem"], [data-radix-popper-content-wrapper] div`)
+		clicked := false
+		for _, opt := range optionEls {
+			text, _ := opt.Text()
+			if strings.Contains(text, charName) {
+				opt.MustClick()
+				fg.log(fmt.Sprintf("  Clicked @%s ✓", charName))
+				clicked = true
+				break
 			}
-			return 'not_found';
-		}`, strings.ReplaceAll(mention, "'", "\\'"), strings.ReplaceAll(mention, "'", "\\'")))
+		}
+		if !clicked {
+			fg.log(fmt.Sprintf("  ⚠ Dropdown không tìm thấy @%s, thử fallback...", charName))
+			page.MustEval(fmt.Sprintf(`() => {
+				const popups = document.querySelectorAll('[data-radix-popper-content-wrapper] *, [class*="mention"] *, [class*="dropdown"] *');
+				for (const el of popups) {
+					if (el.children.length === 0 && el.textContent?.includes('%s')) {
+						el.click();
+						return 'clicked';
+					}
+				}
+				return 'not_found';
+			}`, strings.ReplaceAll(charName, "'", "\\'")))
+		}
 		time.Sleep(1 * time.Second)
+
+		// Tìm lại promptEl (Slate rebuild DOM sau @mention)
+		promptEl, _ = page.Timeout(5 * time.Second).Element("[data-slate-editor='true']")
+		if promptEl != nil {
+			promptEl.MustClick()
+			time.Sleep(300 * time.Millisecond)
+		}
 	}
 
 	time.Sleep(500 * time.Millisecond)
-	fg.log(fmt.Sprintf("Prompt: %s ✓", trunc(prompt, 60)))
+	fg.log(fmt.Sprintf("Prompt hoàn thành ✓"))
 
 	// Inject fetch interceptor
 	page.MustEval(`() => {

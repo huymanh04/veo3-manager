@@ -17,9 +17,12 @@ import type { Task, TaskOutput } from '../stores/useTaskStore';
 interface Character {
   id: string;
   path: string;
-  name: string;
-  charName: string;
+  name: string; // tên file gốc
+  varName: string; // biến trong prompt: a, b, c...
+  charName: string; // tên nhân vật (hiển thị trên Google Flow)
 }
+
+const defaultVars = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 
 export default function CharacterSync() {
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -64,7 +67,8 @@ export default function CharacterSync() {
           id: crypto.randomUUID(),
           path: p,
           name: p.split(/[\\/]/).pop() || '',
-          charName: `Nhân vật ${characters.length + i + 1}`,
+          varName: defaultVars[characters.length + i] || `v${characters.length + i + 1}`,
+          charName: (p.split(/[\\/]/).pop() || '').replace(/\.[^.]+$/, ''),
         }));
         setCharacters((prev) => [...prev, ...newChars]);
       }
@@ -77,6 +81,10 @@ export default function CharacterSync() {
 
   const updateCharName = useCallback((id: string, charName: string) => {
     setCharacters((prev) => prev.map((c) => c.id === id ? { ...c, charName } : c));
+  }, []);
+
+  const updateVarName = useCallback((id: string, varName: string) => {
+    setCharacters((prev) => prev.map((c) => c.id === id ? { ...c, varName } : c));
   }, []);
 
   const handleStart = async () => {
@@ -98,11 +106,16 @@ export default function CharacterSync() {
       );
       if (!project) { toast.error('Không tạo được project'); setIsRunning(false); return; }
 
+      // Prompt template raw: giữ {a}, {b} — backend sẽ parse
+      const promptTemplate = prompt.trim();
+      // Mapping: varName → charName (tên asset trên Google Flow)
+      const varMap = Object.fromEntries(characters.map(c => [c.varName, c.charName]));
+
       const taskInputs = [{
         type: 'character_sync',
-        prompt: prompt.trim(),
+        prompt: promptTemplate,
         model,
-        configJson: JSON.stringify({ aspectRatio, videoCount, model, characters: characters.map(c => ({ path: c.path, name: c.charName })) }),
+        configJson: JSON.stringify({ aspectRatio, videoCount, model, varMap, characters: characters.map(c => ({ path: c.path, varName: c.varName, charName: c.charName })) }),
       }];
 
       const dbTasks = await callBinding(() => CreateTasks(project.id, taskInputs), [] as any[]);
@@ -120,7 +133,7 @@ export default function CharacterSync() {
         const imagePaths = characters.map(c => c.path);
         const charNames = characters.map(c => c.charName);
         const result = await callBinding(
-          () => GenerateCharacterVideo(task.prompt, task.id, aspectRatio, videoCount, model, imagePaths, charNames),
+          () => GenerateCharacterVideo(promptTemplate, task.id, aspectRatio, videoCount, model, imagePaths, charNames),
           null as any
         );
         const filePaths: string[] = (result as any)?.paths || (result as any)?.filePaths || [];
@@ -163,17 +176,27 @@ export default function CharacterSync() {
 
         {characters.map((ch) => (
           <div key={ch.id} style={{ display: 'flex', gap: 10, padding: 8, marginBottom: 8, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 8, alignItems: 'center' }}>
-            <div style={{ width: 56, height: 56, flexShrink: 0, borderRadius: 6, overflow: 'hidden', background: 'var(--bg-card)' }}>
+            {/* Biến */}
+            <div style={{ width: 32, textAlign: 'center', flexShrink: 0 }}>
+              <input
+                value={ch.varName}
+                onChange={(e) => updateVarName(ch.id, e.target.value)}
+                style={{ width: 28, padding: '2px 4px', fontSize: 13, fontWeight: 700, textAlign: 'center', background: 'var(--accent-dim)', border: '1px solid var(--accent)', borderRadius: 4, color: 'var(--accent)', outline: 'none' }}
+              />
+            </div>
+            {/* Thumbnail */}
+            <div style={{ width: 50, height: 50, flexShrink: 0, borderRadius: 6, overflow: 'hidden', background: 'var(--bg-card)' }}>
               <img src={'/localfile/' + ch.path.replace(/\\/g, '/')} alt={ch.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </div>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {/* Tên nhân vật (dùng làm tên asset trên Google Flow) */}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
               <input
                 value={ch.charName}
                 onChange={(e) => updateCharName(ch.id, e.target.value)}
-                placeholder="Tên nhân vật..."
+                placeholder="Tên nhân vật (dùng trong @mention)..."
                 style={{ padding: '4px 8px', fontSize: 13, background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)', outline: 'none', fontWeight: 500 }}
               />
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{ch.name}</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>Dùng {`{${ch.varName}}`} trong prompt → @{ch.charName}</span>
             </div>
             <button onClick={() => removeCharacter(ch.id)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 2 }}>
               <X size={14} />
@@ -187,12 +210,16 @@ export default function CharacterSync() {
         <Textarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Mô tả video với các nhân vật đã chọn..."
+          placeholder={characters.length > 0
+            ? `Dùng {${characters.map(c => c.varName).join('}, {')}} để tham chiếu nhân vật.\nVD: {${characters[0]?.varName || 'a'}} đang đi bộ trên phố...`
+            : "Thêm nhân vật trước, rồi viết prompt dùng {a}, {b}..."
+          }
           style={{ minHeight: 120 }}
         />
         {characters.length > 0 && (
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
-            {characters.length} nhân vật sẽ được upload vào Ingredients trên Google Flow
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.6 }}>
+            <div>{characters.length} nhân vật: {characters.map(c => `{${c.varName}} = @${c.charName}`).join(', ')}</div>
+            <div style={{ marginTop: 4 }}>Automation: upload ảnh → đặt tên → gõ @ chọn nhân vật trong prompt</div>
           </div>
         )}
       </div>
